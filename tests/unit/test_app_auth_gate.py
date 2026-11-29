@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tomllib
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -74,6 +75,39 @@ class TestConfiguracaoProvedor:
             {"auth": {"google": {"client_id": "id"}}},
         )
         assert app._obter_provedor_google() == (False, None)
+        assert "redirect_uri" in app._diagnosticar_auth_nao_configurado()
+
+    def test_diagnostico_identifica_ausencia_auth_e_chave_em_google(self, monkeypatch):
+        monkeypatch.setattr(app.st, "secrets", {"DATABASE_URL": "x"})
+        assert "Chaves de topo detectadas" in app._diagnosticar_auth_nao_configurado()
+
+        monkeypatch.setattr(
+            app.st,
+            "secrets",
+            {
+                "auth": {
+                    "redirect_uri": "https://app.streamlit.app/oauth2callback",
+                    "cookie_secret": "segredo",
+                    "google": {"client_id": "id"},
+                }
+            },
+        )
+        diag = app._diagnosticar_auth_nao_configurado()
+        assert "[auth.google]" in diag
+        assert "client_secret" in diag
+
+    def test_diagnostico_toml_erro_mostra_apenas_linha_e_coluna(self, monkeypatch):
+        class _BadSecrets:
+            def keys(self):
+                try:
+                    tomllib.loads('redirect_uri "sem_igual"')
+                except tomllib.TOMLDecodeError as exc:
+                    raise RuntimeError("Error parsing secrets") from exc
+
+        monkeypatch.setattr(app.st, "secrets", _BadSecrets())
+        diag = app._diagnosticar_auth_nao_configurado()
+        assert "linha 1" in diag
+        assert "sem_igual" not in diag
 
 
 class TestAuthGate:
@@ -213,3 +247,69 @@ class TestAuthGate:
         total_paginas = sum(len(grupo) for grupo in paginas_registradas.values())
         assert total_paginas == 7
         fake_page.run.assert_called_once_with()
+
+    def test_is_logged_in_nao_booleano_bloqueia_acesso(self, monkeypatch):
+        monkeypatch.setattr(app.st, "secrets", SECRETS_GOOGLE_NOMEADO)
+        monkeypatch.setattr(app.st, "user", {"is_logged_in": "true"})
+
+        with pytest.raises(_StopExecution):
+            app._autenticar_sessao()
+
+        app.st.login.assert_not_called()
+
+    def test_email_verified_falso_em_sessao_existente_bloqueia_e_limpa(self, monkeypatch):
+        uid = uuid4()
+        monkeypatch.setattr(app.st, "secrets", SECRETS_GOOGLE_NOMEADO)
+        monkeypatch.setattr(
+            app.st,
+            "session_state",
+            {
+                "usuario_autenticado": {
+                    "id": uid,
+                    "email": "vitor.assantos@ufape.edu.br",
+                    "google_sub": "sub-123",
+                }
+            },
+        )
+        monkeypatch.setattr(
+            app.st,
+            "user",
+            {
+                "is_logged_in": True,
+                "email": "vitor.assantos@ufape.edu.br",
+                "sub": "sub-123",
+                "email_verified": False,
+            },
+        )
+
+        with pytest.raises(_StopExecution):
+            app._autenticar_sessao()
+
+        assert "usuario_autenticado" not in app.st.session_state
+        app.st.error.assert_called_once()
+
+    def test_erro_banco_nao_vaza_detalhe_bruto_na_ui(self, monkeypatch):
+        monkeypatch.setattr(app.st, "secrets", SECRETS_GOOGLE_NOMEADO)
+        monkeypatch.setattr(
+            app.st,
+            "user",
+            {
+                "is_logged_in": True,
+                "email": "vitor.assantos@ufape.edu.br",
+                "sub": "sub-123",
+                "email_verified": True,
+            },
+        )
+        monkeypatch.setattr(
+            app,
+            "resolver_usuario_logado",
+            MagicMock(side_effect=RuntimeError("password=segredo host=db.interno")),
+        )
+
+        with pytest.raises(_StopExecution):
+            app._autenticar_sessao()
+
+        app.st.error.assert_called_once()
+        caption_chamada = app.st.caption.call_args.args[0]
+        assert "db.interno" not in caption_chamada
+        assert "segredo" not in caption_chamada

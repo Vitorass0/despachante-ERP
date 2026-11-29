@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import re
+import tomllib
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -11,6 +14,8 @@ from src.core.exceptions import PermissaoNegadaError
 
 if TYPE_CHECKING:
     from streamlit.navigation.page import StreamlitPage
+
+_LOGGER = logging.getLogger(__name__)
 
 
 _OIDC_CHAVES_COMPARTILHADAS = ("redirect_uri", "cookie_secret")
@@ -43,6 +48,53 @@ def _obter_provedor_google() -> tuple[bool, str | None]:
     return False, None
 
 
+def _chaves_faltantes(cfg: Mapping[str, object], chaves: tuple[str, ...]) -> list[str]:
+    return [k for k in chaves if not str(cfg.get(k) or "").strip()]
+
+
+def _diagnosticar_auth_nao_configurado() -> str:
+    """Retorna diagnóstico seguro (apenas nomes de chaves/erro TOML, nunca valores)."""
+    try:
+        chaves_topo = list(st.secrets.keys())
+    except Exception as exc:
+        causa = exc.__cause__
+        if isinstance(causa, tomllib.TOMLDecodeError):
+            pos = re.search(r"\(at line (\d+), column (\d+)\)", str(causa))
+            if pos:
+                return (
+                    "Erro de sintaxe TOML nos Secrets "
+                    f"(linha {pos.group(1)}, coluna {pos.group(2)})."
+                )
+            return "Erro de sintaxe TOML nos Secrets."
+        return "Arquivo ou painel de Secrets não configurado ou ilegível."
+
+    if "auth" not in st.secrets:
+        return (
+            "Seção `[auth]` não encontrada em `st.secrets`. "
+            f"Chaves de topo detectadas: `{chaves_topo}`."
+        )
+
+    auth_cfg = st.secrets.get("auth")
+    if not isinstance(auth_cfg, Mapping):
+        return "A entrada `auth` em `st.secrets` precisa ser uma tabela `[auth]`."
+
+    faltantes_auth = _chaves_faltantes(auth_cfg, _OIDC_CHAVES_COMPARTILHADAS)
+    if faltantes_auth:
+        return f"Chave(s) ausente(s) ou vazia(s) em `[auth]`: `{faltantes_auth}`."
+
+    google_cfg = auth_cfg.get("google")
+    if isinstance(google_cfg, Mapping):
+        faltantes_google = _chaves_faltantes(google_cfg, _OIDC_CHAVES_PROVEDOR)
+        if faltantes_google:
+            return f"Chave(s) ausente(s) ou vazia(s) em `[auth.google]`: `{faltantes_google}`."
+
+    faltantes_padrao = _chaves_faltantes(auth_cfg, _OIDC_CHAVES_PROVEDOR)
+    return (
+        "Seção `[auth.google]` ausente (ou não é tabela) e chave(s) faltante(s) em `[auth]`: "
+        f"`{faltantes_padrao}`."
+    )
+
+
 def _disparar_login_google(provider: str | None) -> None:
     if provider is None:
         st.login()
@@ -68,6 +120,7 @@ def _renderizar_tela_login(auth_configurado: bool, provider: str | None) -> None
             "Configure `[auth]` e `[auth.google]` em `.streamlit/secrets.toml` "
             "(veja `.streamlit/secrets.toml.example`)."
         )
+        st.caption(f"Diagnóstico: {_diagnosticar_auth_nao_configurado()}")
         st.stop()
 
     col_info, _ = st.columns([2, 1])
@@ -100,7 +153,7 @@ def _autenticar_sessao() -> dict:
         st.session_state.pop("usuario_autenticado", None)
         _renderizar_tela_login(auth_configurado, provider)
 
-    if not st.user.get("is_logged_in", False):
+    if st.user.get("is_logged_in") is not True:
         st.session_state.pop("usuario_autenticado", None)
         _renderizar_tela_login(auth_configurado, provider)
 
@@ -116,8 +169,12 @@ def _autenticar_sessao() -> dict:
     sessao_atual = st.session_state.get("usuario_autenticado")
 
     try:
+        if not email_verified:
+            raise PermissaoNegadaError("Acesso negado: e-mail Google não verificado.")
+
         if (
-            not sessao_atual
+            not isinstance(sessao_atual, Mapping)
+            or not sessao_atual.get("id")
             or sessao_atual.get("email") != email
             or sessao_atual.get("google_sub") != google_sub
         ):
@@ -128,12 +185,19 @@ def _autenticar_sessao() -> dict:
             )
         else:
             usuario = revalidar_usuario_sessao(sessao_atual["id"])
+            if usuario.get("email") != email or usuario.get("google_sub") != google_sub:
+                usuario = resolver_usuario_logado(
+                    email=email,
+                    google_sub=google_sub,
+                    email_verified=email_verified,
+                )
     except PermissaoNegadaError as exc:
         st.session_state.pop("usuario_autenticado", None)
         _renderizar_acesso_negado(email, str(exc))
-    except Exception as exc:
+    except Exception:
+        _LOGGER.exception("Falha ao validar credenciais do usuário no banco de dados.")
         st.error("Não foi possível validar suas credenciais no banco de dados.")
-        st.caption(f"Detalhe técnico: {exc}")
+        st.caption("Verifique a conexão com o banco ou tente novamente em instantes.")
         if st.button("Sair"):
             st.session_state.pop("usuario_autenticado", None)
             st.logout()

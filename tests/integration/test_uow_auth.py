@@ -5,7 +5,11 @@ from uuid import uuid4
 
 import pytest
 
-from src.core.auth import resolver_usuario_logado, validar_ator_transacao
+from src.core.auth import (
+    resolver_usuario_logado,
+    revalidar_usuario_sessao,
+    validar_ator_transacao,
+)
 from src.core.clock import TZ_RECIFE, reset_clock_provider, set_clock_provider
 from src.core.database import get_pool, unit_of_work
 from src.core.exceptions import PermissaoNegadaError
@@ -172,6 +176,64 @@ class TestAuthIntegracao:
             ("naoverificado@ufape.edu.br",),
         ).fetchone()
         assert gravado["google_sub"] is None
+
+    def test_email_verified_nao_booleano_e_google_sub_duplicado_bloqueados(self, db_conn):
+        _inserir_usuario(
+            db_conn,
+            email="dono1@ufape.edu.br",
+            nome="Dono 1",
+            perfil="ADMIN",
+            google_sub="sub-compartilhado",
+        )
+        _inserir_usuario(
+            db_conn,
+            email="dono2@ufape.edu.br",
+            nome="Dono 2",
+            perfil="OPERADOR",
+            google_sub=None,
+        )
+
+        with pytest.raises(PermissaoNegadaError):
+            resolver_usuario_logado(
+                email="dono2@ufape.edu.br",
+                google_sub="sub-compartilhado",
+                email_verified="true",  # type: ignore[arg-type]
+                conn=db_conn,
+            )
+
+        with pytest.raises(PermissaoNegadaError, match="já vinculado"):
+            resolver_usuario_logado(
+                email="  dono2@ufape.edu.br  ",
+                google_sub="sub-compartilhado",
+                email_verified=True,
+                conn=db_conn,
+            )
+
+    def test_revalidar_usuario_sessao_reflete_desativacao_e_alteracao_perfil(self, db_conn):
+        usuario = _inserir_usuario(
+            db_conn,
+            email="sessao.viva@ufape.edu.br",
+            nome="Sessao Viva",
+            perfil="ADMIN",
+            ativo=True,
+        )
+
+        ativo = revalidar_usuario_sessao(usuario["id"], conn=db_conn)
+        assert ativo["perfil"] == "ADMIN"
+
+        db_conn.execute(
+            "UPDATE usuarios SET perfil = 'OPERADOR' WHERE id = %s",
+            (usuario["id"],),
+        )
+        rebaixado = revalidar_usuario_sessao(usuario["id"], conn=db_conn)
+        assert rebaixado["perfil"] == "OPERADOR"
+
+        db_conn.execute(
+            "UPDATE usuarios SET ativo = FALSE WHERE id = %s",
+            (usuario["id"],),
+        )
+        with pytest.raises(PermissaoNegadaError):
+            revalidar_usuario_sessao(usuario["id"], conn=db_conn)
 
     def test_validar_ator_transacao_valida_ativo_e_admin(self, db_conn):
         operador = _inserir_usuario(

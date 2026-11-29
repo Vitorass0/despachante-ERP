@@ -30,8 +30,44 @@ class TestGetDatabaseUrl:
         with pytest.raises(RuntimeError, match="DATABASE_URL"):
             database.get_database_url()
 
+    def test_rejeita_env_e_secrets_em_branco_ou_database_nao_mapping(self, monkeypatch):
+        monkeypatch.setenv("DATABASE_URL", "   ")
+        monkeypatch.setattr(
+            database.st,
+            "secrets",
+            {"DATABASE_URL": "  ", "database": "postgresql://url-em-string"},
+        )
+        with pytest.raises(RuntimeError, match="DATABASE_URL"):
+            database.get_database_url()
+
 
 class TestConfigureAndUnitOfWork:
+    def test_get_pool_configura_parametros_exatos(self, monkeypatch):
+        capturado = {}
+        check_original = database.ConnectionPool.check_connection
+
+        class _FakePool:
+            check_connection = check_original
+
+            def __init__(self, conninfo, **kwargs):
+                capturado["conninfo"] = conninfo
+                capturado["kwargs"] = kwargs
+
+        database.get_pool.clear()
+        monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost:5433/erp_test")
+        monkeypatch.setattr(database, "ConnectionPool", _FakePool)
+        try:
+            pool = database.get_pool()
+        finally:
+            database.get_pool.clear()
+
+        assert isinstance(pool, _FakePool)
+        assert capturado["conninfo"] == "postgresql://u:p@localhost:5433/erp_test"
+        assert capturado["kwargs"]["min_size"] == 1
+        assert capturado["kwargs"]["max_size"] == 4
+        assert capturado["kwargs"]["max_lifetime"] == 1800
+        assert capturado["kwargs"]["configure"] is database._configure_connection
+        assert capturado["kwargs"]["check"] is check_original
     def test_configure_connection_define_timezone_e_faz_commit(self):
         fake_conn = MagicMock()
 
