@@ -55,18 +55,10 @@ from src.domain.validators import (
     normalizar_inteiro_positivo,
     normalizar_texto_obrigatorio,
     normalizar_texto_opcional,
+    normalizar_uuid,
 )
 
 _NAO_INFORMADO: Any = object()
-
-
-def _parse_uuid(valor: UUID | str, *, rotulo: str) -> UUID:
-    if isinstance(valor, UUID):
-        return valor
-    try:
-        return UUID(str(valor))
-    except (ValueError, TypeError) as exc:
-        raise RegraNegocioError(f"Identificador de {rotulo} inválido.") from exc
 
 
 def _resolver(novo: Any, atual: Any) -> Any:
@@ -89,7 +81,7 @@ def _executar_alteracao_status(
 ) -> dict[str, Any]:
     if not isinstance(ativo, bool):
         raise RegraNegocioError("O status ativo deve ser verdadeiro ou falso.")
-    alvo_id = _parse_uuid(registro_id, rotulo=rotulo)
+    alvo_id = normalizar_uuid(registro_id, rotulo=rotulo)
 
     with unit_of_work(conn) as uow_conn:
         ator = validar_ator_transacao(uow_conn, usuario_id, exigir_admin=exigir_admin)
@@ -159,7 +151,7 @@ def atualizar_cliente(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Atualiza dados cadastrais do cliente com auditoria e revalidação integral."""
-    alvo_id = _parse_uuid(cliente_id, rotulo="cliente")
+    alvo_id = normalizar_uuid(cliente_id, rotulo="cliente")
     with unit_of_work(conn) as uow_conn:
         ator = validar_ator_transacao(uow_conn, usuario_id, exigir_admin=False)
         atual = buscar_cliente_por_id(uow_conn, alvo_id, for_update=True)
@@ -232,7 +224,7 @@ def obter_cliente(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Obtém um cliente pelo UUID."""
-    alvo_id = _parse_uuid(cliente_id, rotulo="cliente")
+    alvo_id = normalizar_uuid(cliente_id, rotulo="cliente")
     with unit_of_work(conn) as uow_conn:
         return buscar_cliente_por_id(uow_conn, alvo_id)
 
@@ -290,7 +282,7 @@ def atualizar_veiculo(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Atualiza dados do veículo (inclusive atribuição de placa/Renavam após emplacamento)."""
-    alvo_id = _parse_uuid(veiculo_id, rotulo="veículo")
+    alvo_id = normalizar_uuid(veiculo_id, rotulo="veículo")
     with unit_of_work(conn) as uow_conn:
         ator = validar_ator_transacao(uow_conn, usuario_id, exigir_admin=False)
         atual = buscar_veiculo_por_id(uow_conn, alvo_id, for_update=True)
@@ -357,7 +349,7 @@ def obter_veiculo(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Obtém um veículo pelo UUID."""
-    alvo_id = _parse_uuid(veiculo_id, rotulo="veículo")
+    alvo_id = normalizar_uuid(veiculo_id, rotulo="veículo")
     with unit_of_work(conn) as uow_conn:
         return buscar_veiculo_por_id(uow_conn, alvo_id)
 
@@ -407,7 +399,7 @@ def atualizar_fornecedor(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Atualiza dados cadastrais de um fornecedor."""
-    alvo_id = _parse_uuid(fornecedor_id, rotulo="fornecedor")
+    alvo_id = normalizar_uuid(fornecedor_id, rotulo="fornecedor")
     with unit_of_work(conn) as uow_conn:
         ator = validar_ator_transacao(uow_conn, usuario_id, exigir_admin=False)
         atual = buscar_fornecedor_por_id(uow_conn, alvo_id, for_update=True)
@@ -476,7 +468,7 @@ def obter_fornecedor(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Obtém um fornecedor pelo UUID."""
-    alvo_id = _parse_uuid(fornecedor_id, rotulo="fornecedor")
+    alvo_id = normalizar_uuid(fornecedor_id, rotulo="fornecedor")
     with unit_of_work(conn) as uow_conn:
         return buscar_fornecedor_por_id(uow_conn, alvo_id)
 
@@ -538,7 +530,7 @@ def atualizar_insumo(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Atualiza metadados cadastrais de um insumo sem tocar em saldo ou custo médio."""
-    alvo_id = _parse_uuid(insumo_id, rotulo="insumo")
+    alvo_id = normalizar_uuid(insumo_id, rotulo="insumo")
     with unit_of_work(conn) as uow_conn:
         ator = validar_ator_transacao(uow_conn, usuario_id, exigir_admin=False)
         atual = buscar_insumo_por_id(uow_conn, alvo_id, for_update=True)
@@ -617,7 +609,7 @@ def obter_insumo(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Obtém um insumo pelo UUID."""
-    alvo_id = _parse_uuid(insumo_id, rotulo="insumo")
+    alvo_id = normalizar_uuid(insumo_id, rotulo="insumo")
     with unit_of_work(conn) as uow_conn:
         return buscar_insumo_por_id(uow_conn, alvo_id)
 
@@ -684,7 +676,7 @@ def atualizar_servico(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Atualiza serviço do catálogo (exclusivo ADMIN)."""
-    alvo_id = _parse_uuid(servico_id, rotulo="serviço")
+    alvo_id = normalizar_uuid(servico_id, rotulo="serviço")
     with unit_of_work(conn) as uow_conn:
         ator = validar_ator_transacao(uow_conn, usuario_id, exigir_admin=True)
         atual = buscar_servico_por_id(uow_conn, alvo_id, for_update=True)
@@ -759,7 +751,7 @@ def definir_materiais_servico(
     conn: psycopg.Connection | None = None,
 ) -> list[dict[str, Any]]:
     """Substitui atomicamente o kit de materiais consumidos por um serviço (exclusivo ADMIN)."""
-    alvo_id = _parse_uuid(servico_id, rotulo="serviço")
+    alvo_id = normalizar_uuid(servico_id, rotulo="serviço")
     if not isinstance(materiais, Sequence) or isinstance(materiais, (str, bytes)):
         raise RegraNegocioError("Lista de materiais do kit inválida.")
 
@@ -769,7 +761,7 @@ def definir_materiais_servico(
     for item in materiais:
         if not isinstance(item, Mapping) or "insumo_id" not in item:
             raise RegraNegocioError("Cada material do kit deve informar insumo_id e quantidade.")
-        insumo_uuid = _parse_uuid(item["insumo_id"], rotulo="insumo")
+        insumo_uuid = normalizar_uuid(item["insumo_id"], rotulo="insumo")
         if insumo_uuid in vistos:
             raise RegraNegocioError("Insumo duplicado na composição do kit do serviço.")
         vistos.add(insumo_uuid)
@@ -827,7 +819,7 @@ def listar_materiais_servico(
     conn: psycopg.Connection | None = None,
 ) -> list[dict[str, Any]]:
     """Lista os insumos que compõem o kit de um serviço."""
-    alvo_id = _parse_uuid(servico_id, rotulo="serviço")
+    alvo_id = normalizar_uuid(servico_id, rotulo="serviço")
     with unit_of_work(conn) as uow_conn:
         buscar_servico_por_id(uow_conn, alvo_id)
         return listar_materiais_servico_db(uow_conn, alvo_id)
@@ -838,6 +830,6 @@ def obter_servico(
     conn: psycopg.Connection | None = None,
 ) -> dict[str, Any]:
     """Obtém um serviço do catálogo pelo UUID."""
-    alvo_id = _parse_uuid(servico_id, rotulo="serviço")
+    alvo_id = normalizar_uuid(servico_id, rotulo="serviço")
     with unit_of_work(conn) as uow_conn:
         return buscar_servico_por_id(uow_conn, alvo_id)
