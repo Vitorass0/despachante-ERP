@@ -1,8 +1,327 @@
 from __future__ import annotations
 
-from src.ui.components import render_pagina_em_construcao
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
-render_pagina_em_construcao(
-    "📊 Visão Geral",
-    "Painel operacional do dia (OS ativas, SLA, estoque crítico e contas do dia).",
+import streamlit as st
+
+from src.core.clock import agora
+from src.core.exceptions import ErroDominio
+from src.domain.enums import SituacaoTitulo, StatusOrdemServico, TipoTitulo
+from src.domain.state_machine import ESTADOS_TERMINAIS_OS
+from src.services import estoque_service, financeiro_service, operacional_service
+from src.ui.components import (
+    ROTULOS_NATUREZA_TITULO,
+    ROTULOS_STATUS_OS,
+    exibir_erro_dominio,
+    formatar_badge_status_titulo,
+    formatar_brl,
+    formatar_data_br,
+    formatar_placa,
+    obter_usuario_sessao,
 )
+
+_ORDEM_STATUS_ATIVOS: tuple[StatusOrdemServico, ...] = (
+    StatusOrdemServico.AGUARDANDO_DOCUMENTOS,
+    StatusOrdemServico.AGUARDANDO_DUA,
+    StatusOrdemServico.EM_VISTORIA,
+    StatusOrdemServico.PROTOCOLADO_DETRAN,
+    StatusOrdemServico.PENDENCIA_DETRAN,
+)
+
+_JANELA_SLA_VENCENDO_DIAS = 2
+
+
+@st.cache_data(ttl=30)
+def _carregar_ordens_servico() -> list[dict[str, Any]]:
+    return operacional_service.listar_ordens_servico()
+
+
+@st.cache_data(ttl=30)
+def _carregar_estoque_ativo() -> list[dict[str, Any]]:
+    return estoque_service.listar_posicao_estoque(apenas_criticos=False, apenas_ativos=True)
+
+
+@st.cache_data(ttl=30)
+def _carregar_titulos_abertos() -> list[dict[str, Any]]:
+    return financeiro_service.listar_titulos(situacao=SituacaoTitulo.ABERTO.value)
+
+
+def _quantizar_moeda(valor: Any) -> Decimal:
+    return Decimal(str(valor)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _classificar_sla_os(os_row: dict[str, Any], hoje_recife: date) -> tuple[int, str] | None:
+    prazo = os_row["data_prazo_sla"]
+    if os_row.get("sla_atrasado") or prazo < hoje_recife:
+        return (0, "🔴 ATRASADO")
+    if prazo == hoje_recife:
+        return (1, "🟠 VENCE HOJE")
+    if prazo <= hoje_recife + timedelta(days=_JANELA_SLA_VENCENDO_DIAS):
+        return (2, "🟡 VENCE EM BREVE")
+    return None
+
+
+def _formatar_alerta_conta(titulo: dict[str, Any]) -> str:
+    if titulo.get("em_atraso"):
+        return formatar_badge_status_titulo(
+            titulo["situacao"],
+            em_atraso=True,
+            total_pago=titulo.get("total_pago"),
+        )
+    pago_dec = _quantizar_moeda(titulo.get("total_pago") or Decimal("0.00"))
+    return "🟠 VENCE HOJE (Parcial)" if pago_dec > Decimal("0.00") else "🟠 VENCE HOJE"
+
+
+def _render_os_por_status(os_ativas: list[dict[str, Any]], hoje_recife: date) -> None:
+    st.markdown("### OS Ativas por Status")
+    if not os_ativas:
+        st.info("Nenhuma Ordem de Serviço ativa no momento.")
+        return
+
+    contagens = {status.value: 0 for status in _ORDEM_STATUS_ATIVOS}
+    atrasadas_por_status = {status.value: 0 for status in _ORDEM_STATUS_ATIVOS}
+    vencendo_hoje_por_status = {status.value: 0 for status in _ORDEM_STATUS_ATIVOS}
+    aguardando_dua_por_status = {status.value: 0 for status in _ORDEM_STATUS_ATIVOS}
+
+    for os_row in os_ativas:
+        status = os_row["status_atual"]
+        if status not in contagens:
+            continue
+        contagens[status] += 1
+        if os_row.get("sla_atrasado") or os_row["data_prazo_sla"] < hoje_recife:
+            atrasadas_por_status[status] += 1
+        elif os_row["data_prazo_sla"] == hoje_recife:
+            vencendo_hoje_por_status[status] += 1
+        if not os_row.get("dua_repassada"):
+            aguardando_dua_por_status[status] += 1
+
+    cols = st.columns(len(_ORDEM_STATUS_ATIVOS))
+    for col, status in zip(cols, _ORDEM_STATUS_ATIVOS, strict=True):
+        rotulo = ROTULOS_STATUS_OS.get(status.value, status.value)
+        atraso_st = atrasadas_por_status[status.value]
+        col.metric(
+            rotulo,
+            contagens[status.value],
+            delta=f"{atraso_st} atrasada(s)" if atraso_st else None,
+            delta_color="inverse" if atraso_st else "off",
+        )
+
+    st.dataframe(
+        [
+            {
+                "Status": ROTULOS_STATUS_OS.get(status.value, status.value),
+                "OS Ativas": contagens[status.value],
+                "SLA Atrasado": atrasadas_por_status[status.value],
+                "SLA Vence Hoje": vencendo_hoje_por_status[status.value],
+                "Aguardando Repasse DUA": aguardando_dua_por_status[status.value],
+            }
+            for status in _ORDEM_STATUS_ATIVOS
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def _render_sla_critico(
+    os_sla_critico: list[tuple[int, str, dict[str, Any]]],
+    qtd_atrasadas_ou_hoje: int,
+) -> None:
+    st.markdown("### OS com SLA Vencendo ou Atrasado")
+    if not os_sla_critico:
+        st.success("Nenhuma OS com SLA atrasado ou vencendo nos próximos dias.")
+        return
+
+    if qtd_atrasadas_ou_hoje > 0:
+        st.warning(
+            f"⚠️ Atenção: {qtd_atrasadas_ou_hoje} Ordem(ns) de Serviço com SLA atrasado ou "
+            "vencendo hoje."
+        )
+
+    st.dataframe(
+        [
+            {
+                "Situação SLA": selo_sla,
+                "Venda": f"#{os_row['codigo_venda']}",
+                "Cliente": os_row["cliente_nome"],
+                "Veículo / Placa": (
+                    f"{os_row['veiculo_marca_modelo']} "
+                    f"({formatar_placa(os_row.get('veiculo_placa'))})"
+                ),
+                "Serviço": os_row["servico_nome"],
+                "Status Atual": ROTULOS_STATUS_OS.get(
+                    os_row["status_atual"], os_row["status_atual"]
+                ),
+                "Prazo SLA": formatar_data_br(os_row["data_prazo_sla"]),
+                "DUA Repassada": "Sim" if os_row.get("dua_repassada") else "Não",
+                "Responsável": os_row["responsavel_nome"],
+            }
+            for _, selo_sla, os_row in os_sla_critico
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def _render_estoque_critico(insumos_criticos: list[dict[str, Any]]) -> None:
+    st.markdown("### Itens em Estoque Crítico")
+    if not insumos_criticos:
+        st.success("Todos os insumos ativos estão acima do estoque mínimo.")
+        return
+
+    st.warning(
+        f"⚠️ Alerta de reposição: {len(insumos_criticos)} insumo(s) com saldo igual ou "
+        "inferior ao estoque mínimo."
+    )
+    st.dataframe(
+        [
+            {
+                "Situação": "🔴 CRÍTICO",
+                "Insumo": item["nome"],
+                "Categoria": item["categoria"],
+                "Localização": item["localizacao"],
+                "Saldo Atual": f"{item['saldo_atual']:.2f} {item['unidade_medida']}",
+                "Estoque Mínimo": f"{item['estoque_minimo']:.2f} {item['unidade_medida']}",
+                "Diferença": f"{(item['saldo_atual'] - item['estoque_minimo']):.2f}",
+                "Custo Médio": f"R$ {item['custo_medio_atual']:.4f}",
+            }
+            for item in insumos_criticos
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def _render_painel_contas_do_dia(
+    titulo_painel: str,
+    contas: list[dict[str, Any]],
+    mensagem_vazio: str,
+) -> None:
+    st.markdown(f"#### {titulo_painel}")
+    if not contas:
+        st.success(mensagem_vazio)
+        return
+
+    qtd_atrasadas = sum(1 for c in contas if c.get("em_atraso"))
+    if qtd_atrasadas > 0:
+        st.warning(f"⚠️ {qtd_atrasadas} título(s) em atraso.")
+
+    ordenadas = sorted(
+        contas,
+        key=lambda c: (not bool(c.get("em_atraso")), c["data_vencimento"], c["descricao"]),
+    )
+    st.dataframe(
+        [
+            {
+                "Situação": _formatar_alerta_conta(c),
+                "Descrição": c["descricao"],
+                "Natureza": ROTULOS_NATUREZA_TITULO.get(c["natureza"], c["natureza"]),
+                "Vencimento": formatar_data_br(c["data_vencimento"]),
+                "Valor Original": formatar_brl(c["valor_original"]),
+                "Total Pago": formatar_brl(c["total_pago"]),
+                "Saldo Aberto": formatar_brl(c["saldo_aberto"]),
+            }
+            for c in ordenadas
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+
+def main() -> None:
+    obter_usuario_sessao()
+    hoje_recife = agora().date()
+
+    st.title("📊 Visão Geral")
+    st.caption(
+        f"Painel operacional rápido do dia — {formatar_data_br(hoje_recife)} "
+        "(horário oficial America/Recife)."
+    )
+
+    try:
+        ordens = _carregar_ordens_servico()
+        estoque_ativo = _carregar_estoque_ativo()
+        titulos_abertos = _carregar_titulos_abertos()
+    except ErroDominio as exc:
+        exibir_erro_dominio(exc)
+        return
+
+    os_ativas = [o for o in ordens if o["status_atual"] not in ESTADOS_TERMINAIS_OS]
+    os_sla_critico: list[tuple[int, str, dict[str, Any]]] = []
+    for os_row in os_ativas:
+        classif = _classificar_sla_os(os_row, hoje_recife)
+        if classif is not None:
+            prioridade, selo = classif
+            os_sla_critico.append((prioridade, selo, os_row))
+    os_sla_critico.sort(key=lambda item: (item[0], item[2]["data_prazo_sla"]))
+    qtd_sla_atrasadas_ou_hoje = sum(1 for prioridade, _, _ in os_sla_critico if prioridade <= 1)
+
+    insumos_criticos = [i for i in estoque_ativo if i.get("estoque_critico")]
+
+    contas_receber_alerta = [
+        t
+        for t in titulos_abertos
+        if t["tipo"] == TipoTitulo.RECEITA
+        and (t.get("em_atraso") or t["data_vencimento"] == hoje_recife)
+    ]
+    contas_pagar_alerta = [
+        t
+        for t in titulos_abertos
+        if t["tipo"] == TipoTitulo.DESPESA
+        and (t.get("em_atraso") or t["data_vencimento"] == hoje_recife)
+    ]
+
+    soma_receber_alerta = sum(
+        (_quantizar_moeda(t["saldo_aberto"]) for t in contas_receber_alerta),
+        Decimal("0.00"),
+    )
+    soma_pagar_alerta = sum(
+        (_quantizar_moeda(t["saldo_aberto"]) for t in contas_pagar_alerta),
+        Decimal("0.00"),
+    )
+
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("OS Ativas", len(os_ativas))
+    k2.metric("SLA Crítico (Atrasado / Hoje)", qtd_sla_atrasadas_ou_hoje)
+    k3.metric("Estoque Crítico", len(insumos_criticos))
+    k4.metric(
+        "A Receber (Hoje / Atraso)",
+        formatar_brl(soma_receber_alerta),
+        delta=f"{len(contas_receber_alerta)} título(s)",
+        delta_color="off",
+    )
+    k5.metric(
+        "A Pagar (Hoje / Atraso)",
+        formatar_brl(soma_pagar_alerta),
+        delta=f"{len(contas_pagar_alerta)} título(s)",
+        delta_color="off",
+    )
+
+    st.divider()
+    _render_os_por_status(os_ativas, hoje_recife)
+
+    st.divider()
+    _render_sla_critico(os_sla_critico, qtd_sla_atrasadas_ou_hoje)
+
+    st.divider()
+    _render_estoque_critico(insumos_criticos)
+
+    st.divider()
+    st.markdown("### Contas Vencendo Hoje e em Atraso")
+    col_rec, col_pag = st.columns(2)
+    with col_rec:
+        _render_painel_contas_do_dia(
+            "Contas a Receber (Hoje / Atrasadas)",
+            contas_receber_alerta,
+            "Nenhuma conta a receber vencendo hoje ou em atraso.",
+        )
+    with col_pag:
+        _render_painel_contas_do_dia(
+            "Contas a Pagar (Hoje / Atrasadas)",
+            contas_pagar_alerta,
+            "Nenhuma conta a pagar vencendo hoje ou em atraso.",
+        )
+
+
+main()
