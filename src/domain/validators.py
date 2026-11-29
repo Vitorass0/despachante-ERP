@@ -3,9 +3,14 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from enum import StrEnum
+from typing import Any, TypeVar
+from uuid import UUID
 
 from src.core.exceptions import RegraNegocioError
 from src.domain.enums import TipoPessoa
+
+_EnumT = TypeVar("_EnumT", bound=StrEnum)
 
 _REGEX_DIGITOS_ASCII = re.compile(r"^[0-9]+$")
 _REGEX_PLACA = re.compile(r"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
@@ -246,3 +251,39 @@ def normalizar_inteiro_positivo(valor: int, *, nome_campo: str) -> int:
     if valor > _MAX_INT4:
         raise RegraNegocioError(f"{nome_campo} excede o limite máximo permitido.")
     return valor
+
+
+def normalizar_uuid(valor: UUID | str, *, rotulo: str) -> UUID:
+    """Converte string ou UUID em UUID válido, lançando RegraNegocioError amigável."""
+    if isinstance(valor, UUID):
+        return valor
+    if not isinstance(valor, str):
+        raise RegraNegocioError(f"Identificador de {rotulo} inválido.")
+    try:
+        return UUID(valor.strip())
+    except ValueError as exc:
+        raise RegraNegocioError(f"Identificador de {rotulo} inválido.") from exc
+
+
+def normalizar_enum(valor: Any, enum_cls: type[_EnumT], *, rotulo: str) -> _EnumT:
+    """Normaliza instância ou texto (case/whitespace-insensitive) para StrEnum esperado."""
+    if isinstance(valor, enum_cls):
+        return valor
+    if not isinstance(valor, str):
+        raise RegraNegocioError(f"{rotulo} inválido.")
+    try:
+        return enum_cls(valor.strip().upper())
+    except ValueError as exc:
+        raise RegraNegocioError(f"{rotulo} inválido.") from exc
+
+
+def normalizar_enum_opcional(
+    valor: Any,
+    enum_cls: type[_EnumT],
+    *,
+    rotulo: str,
+) -> str | None:
+    """Normaliza enum opcional, retornando o valor textual canônico ou None."""
+    if valor is None:
+        return None
+    return normalizar_enum(valor, enum_cls, rotulo=rotulo).value

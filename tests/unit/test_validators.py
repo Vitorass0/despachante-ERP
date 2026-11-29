@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from uuid import UUID, uuid4
 
 import pytest
 
 from src.core.exceptions import RegraNegocioError
-from src.domain.enums import TipoPessoa
+from src.domain.enums import TipoPessoa, TipoTitulo
 from src.domain.validators import (
     normalizar_ano_modelo,
     normalizar_decimal,
@@ -15,9 +16,12 @@ from src.domain.validators import (
     normalizar_e_validar_placa,
     normalizar_e_validar_renavam,
     normalizar_email,
+    normalizar_enum,
+    normalizar_enum_opcional,
     normalizar_inteiro_positivo,
     normalizar_texto_obrigatorio,
     normalizar_texto_opcional,
+    normalizar_uuid,
 )
 
 
@@ -258,3 +262,22 @@ class TestHelpersPrimitivos:
 
         assert normalizar_texto_opcional("   ", nome_campo="Obs") is None
         assert normalizar_texto_opcional("  Azul ", nome_campo="Cor", max_len=30) == "Azul"
+
+    def test_normalizar_uuid_e_enum(self):
+        uid = uuid4()
+        assert normalizar_uuid(uid, rotulo="título") == uid
+        assert isinstance(normalizar_uuid(str(uid), rotulo="título"), UUID)
+        assert normalizar_uuid(str(uid), rotulo="título") == uid
+
+        for invalido in ("nao-e-uuid", "", None, 123):
+            with pytest.raises(RegraNegocioError, match="título"):
+                normalizar_uuid(invalido, rotulo="título")  # type: ignore[arg-type]
+
+        assert normalizar_enum(TipoTitulo.RECEITA, TipoTitulo, rotulo="Tipo") == TipoTitulo.RECEITA
+        assert normalizar_enum(" receita ", TipoTitulo, rotulo="Tipo") == TipoTitulo.RECEITA
+        assert normalizar_enum_opcional(None, TipoTitulo, rotulo="Tipo") is None
+        assert normalizar_enum_opcional("despesa", TipoTitulo, rotulo="Tipo") == "DESPESA"
+
+        for enum_invalido in ("OUTRO", "", None, 42):
+            with pytest.raises(RegraNegocioError, match="Tipo"):
+                normalizar_enum(enum_invalido, TipoTitulo, rotulo="Tipo")
