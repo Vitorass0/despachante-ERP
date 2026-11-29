@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 
 import psycopg
@@ -12,15 +12,19 @@ from psycopg_pool import ConnectionPool
 
 def get_database_url() -> str:
     """Resolve a URL de conexão PostgreSQL via variável de ambiente ou st.secrets."""
-    env_url = os.getenv("DATABASE_URL")
+    env_url = (os.getenv("DATABASE_URL") or "").strip()
     if env_url:
-        return env_url.strip()
+        return env_url
 
     try:
-        if "DATABASE_URL" in st.secrets:
-            return str(st.secrets["DATABASE_URL"]).strip()
-        if "database" in st.secrets and "url" in st.secrets["database"]:
-            return str(st.secrets["database"]["url"]).strip()
+        top_url = str(st.secrets.get("DATABASE_URL") or "").strip()
+        if top_url:
+            return top_url
+        db_section = st.secrets.get("database")
+        if isinstance(db_section, Mapping):
+            nested_url = str(db_section.get("url") or "").strip()
+            if nested_url:
+                return nested_url
     except Exception:
         pass
 

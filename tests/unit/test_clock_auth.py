@@ -13,6 +13,7 @@ from src.core.clock import (
     dia_recife,
     reset_clock_provider,
     set_clock_provider,
+    usar_relogio,
 )
 from src.core.exceptions import PermissaoNegadaError, RetroatividadeInvalidaError
 from src.domain.enums import PerfilUsuario
@@ -70,6 +71,16 @@ class TestClock:
         assert dia_recife(instante_utc) == date(2026, 11, 28)
         assert combinar_data_ui(instante_utc) == datetime(2026, 11, 28, 22, 30, 0, tzinfo=TZ_RECIFE)
 
+    def test_usar_relogio_restaura_provider_anterior(self):
+        base = datetime(2026, 11, 28, 10, 0, 0, tzinfo=TZ_RECIFE)
+        interno = datetime(2026, 11, 29, 12, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: base)
+
+        with usar_relogio(lambda: interno):
+            assert agora() == interno
+
+        assert agora() == base
+
 
 class TestValidarRetroatividade:
     def test_operador_8_dias_atras_lanca_erro_e_5_dias_passa(self):
@@ -117,3 +128,14 @@ class TestValidarRetroatividade:
 
         with pytest.raises(PermissaoNegadaError):
             validar_retroatividade(referencia, "SUPERVISOR")
+
+    def test_ocorrido_em_utc_equivalente_passa_e_futuro_utc_falha(self):
+        referencia = datetime(2026, 11, 28, 22, 30, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: referencia)
+
+        mesmo_instante_utc = datetime(2026, 11, 29, 1, 30, 0, tzinfo=UTC)
+        validar_retroatividade(mesmo_instante_utc, PerfilUsuario.OPERADOR)
+
+        futuro_utc = datetime(2026, 11, 29, 1, 31, 0, tzinfo=UTC)
+        with pytest.raises(RetroatividadeInvalidaError):
+            validar_retroatividade(futuro_utc, PerfilUsuario.ADMIN)

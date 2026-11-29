@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import logging
+import re
+import tomllib
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -11,6 +14,8 @@ from src.core.exceptions import PermissaoNegadaError
 
 if TYPE_CHECKING:
     from streamlit.navigation.page import StreamlitPage
+
+_LOGGER = logging.getLogger(__name__)
 
 
 _OIDC_CHAVES_COMPARTILHADAS = ("redirect_uri", "cookie_secret")
@@ -52,8 +57,16 @@ def _diagnosticar_auth_nao_configurado() -> str:
     try:
         chaves_topo = list(st.secrets.keys())
     except Exception as exc:
-        detalhe = exc.__cause__ if exc.__cause__ is not None else exc
-        return f"Erro ao carregar `st.secrets` ({type(detalhe).__name__}: {detalhe})."
+        causa = exc.__cause__
+        if isinstance(causa, tomllib.TOMLDecodeError):
+            pos = re.search(r"\(at line (\d+), column (\d+)\)", str(causa))
+            if pos:
+                return (
+                    "Erro de sintaxe TOML nos Secrets "
+                    f"(linha {pos.group(1)}, coluna {pos.group(2)})."
+                )
+            return "Erro de sintaxe TOML nos Secrets."
+        return "Arquivo ou painel de Secrets não configurado ou ilegível."
 
     if "auth" not in st.secrets:
         return (
@@ -140,7 +153,7 @@ def _autenticar_sessao() -> dict:
         st.session_state.pop("usuario_autenticado", None)
         _renderizar_tela_login(auth_configurado, provider)
 
-    if not st.user.get("is_logged_in", False):
+    if st.user.get("is_logged_in") is not True:
         st.session_state.pop("usuario_autenticado", None)
         _renderizar_tela_login(auth_configurado, provider)
 
@@ -156,8 +169,12 @@ def _autenticar_sessao() -> dict:
     sessao_atual = st.session_state.get("usuario_autenticado")
 
     try:
+        if not email_verified:
+            raise PermissaoNegadaError("Acesso negado: e-mail Google não verificado.")
+
         if (
-            not sessao_atual
+            not isinstance(sessao_atual, Mapping)
+            or not sessao_atual.get("id")
             or sessao_atual.get("email") != email
             or sessao_atual.get("google_sub") != google_sub
         ):
@@ -168,12 +185,19 @@ def _autenticar_sessao() -> dict:
             )
         else:
             usuario = revalidar_usuario_sessao(sessao_atual["id"])
+            if usuario.get("email") != email or usuario.get("google_sub") != google_sub:
+                usuario = resolver_usuario_logado(
+                    email=email,
+                    google_sub=google_sub,
+                    email_verified=email_verified,
+                )
     except PermissaoNegadaError as exc:
         st.session_state.pop("usuario_autenticado", None)
         _renderizar_acesso_negado(email, str(exc))
-    except Exception as exc:
+    except Exception:
+        _LOGGER.exception("Falha ao validar credenciais do usuário no banco de dados.")
         st.error("Não foi possível validar suas credenciais no banco de dados.")
-        st.caption(f"Detalhe técnico: {exc}")
+        st.caption("Verifique a conexão com o banco ou tente novamente em instantes.")
         if st.button("Sair"):
             st.session_state.pop("usuario_autenticado", None)
             st.logout()

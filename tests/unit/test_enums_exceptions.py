@@ -11,6 +11,7 @@ from src.core.exceptions import (
     VagaEsgotadaError,
 )
 from src.domain.enums import (
+    NATUREZAS_POR_TIPO,
     FormaPagamento,
     MotivoCancelamentoVenda,
     MotivoPendenciaOS,
@@ -109,3 +110,13 @@ def test_enums_espelham_checks_do_banco():
     }
     assert {e.value for e in OrigemTitulo} == {"VENDA", "COMPRA", "ORDEM_SERVICO", "MANUAL"}
     assert {e.value for e in SituacaoTitulo} == {"ABERTO", "PAGO", "CANCELADO"}
+    assert set(NATUREZAS_POR_TIPO[TipoTitulo.RECEITA]) == {
+        NaturezaTitulo.HONORARIO_SERVICO,
+        NaturezaTitulo.REPASSE_DUA_ENTRADA,
+    }
+    assert set(NATUREZAS_POR_TIPO[TipoTitulo.DESPESA]) == {
+        NaturezaTitulo.REPASSE_DUA_SAIDA,
+        NaturezaTitulo.COMPRA_INSUMO,
+        NaturezaTitulo.DESPESA_FIXA_OPERACIONAL,
+        NaturezaTitulo.ESTORNO_REEMBOLSO,
+    }

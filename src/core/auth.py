@@ -24,11 +24,15 @@ def resolver_usuario_logado(
     if email_verified is not True:
         raise PermissaoNegadaError("Acesso negado: e-mail Google não verificado.")
 
-    email_normalizado = (email or "").strip().lower()
+    if not isinstance(email, str):
+        raise PermissaoNegadaError("Acesso negado: e-mail inválido.")
+    email_normalizado = email.strip().lower()
     if not email_normalizado:
         raise PermissaoNegadaError("Acesso negado: e-mail não informado pela autenticação.")
 
-    sub_normalizado = (google_sub or "").strip()
+    if not isinstance(google_sub, str):
+        raise PermissaoNegadaError("Acesso negado: identificador Google (sub) inválido.")
+    sub_normalizado = google_sub.strip()
     if not sub_normalizado:
         raise PermissaoNegadaError("Acesso negado: identificador Google (sub) ausente.")
 
@@ -59,16 +63,22 @@ def resolver_usuario_logado(
                 )
 
             instante_login = agora()
-            atualizado = cur.execute(
-                """
-                UPDATE usuarios
-                SET google_sub = %s,
-                    ultimo_login_em = %s
-                WHERE id = %s
-                RETURNING id, email, nome, google_sub, perfil, ativo, ultimo_login_em, registrado_em
-                """,
-                (sub_normalizado, instante_login, usuario["id"]),
-            ).fetchone()
+            try:
+                atualizado = cur.execute(
+                    """
+                    UPDATE usuarios
+                    SET google_sub = %s,
+                        ultimo_login_em = %s
+                    WHERE id = %s
+                    RETURNING id, email, nome, google_sub, perfil, ativo,
+                              ultimo_login_em, registrado_em
+                    """,
+                    (sub_normalizado, instante_login, usuario["id"]),
+                ).fetchone()
+            except psycopg.errors.UniqueViolation as exc:
+                raise PermissaoNegadaError(
+                    "Acesso negado: identificador Google já vinculado a outro usuário."
+                ) from exc
 
     return dict(atualizado)
 
