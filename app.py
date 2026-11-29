@@ -43,6 +43,45 @@ def _obter_provedor_google() -> tuple[bool, str | None]:
     return False, None
 
 
+def _chaves_faltantes(cfg: Mapping[str, object], chaves: tuple[str, ...]) -> list[str]:
+    return [k for k in chaves if not str(cfg.get(k) or "").strip()]
+
+
+def _diagnosticar_auth_nao_configurado() -> str:
+    """Retorna diagnóstico seguro (apenas nomes de chaves/erro TOML, nunca valores)."""
+    try:
+        chaves_topo = list(st.secrets.keys())
+    except Exception as exc:
+        detalhe = exc.__cause__ if exc.__cause__ is not None else exc
+        return f"Erro ao carregar `st.secrets` ({type(detalhe).__name__}: {detalhe})."
+
+    if "auth" not in st.secrets:
+        return (
+            "Seção `[auth]` não encontrada em `st.secrets`. "
+            f"Chaves de topo detectadas: `{chaves_topo}`."
+        )
+
+    auth_cfg = st.secrets.get("auth")
+    if not isinstance(auth_cfg, Mapping):
+        return "A entrada `auth` em `st.secrets` precisa ser uma tabela `[auth]`."
+
+    faltantes_auth = _chaves_faltantes(auth_cfg, _OIDC_CHAVES_COMPARTILHADAS)
+    if faltantes_auth:
+        return f"Chave(s) ausente(s) ou vazia(s) em `[auth]`: `{faltantes_auth}`."
+
+    google_cfg = auth_cfg.get("google")
+    if isinstance(google_cfg, Mapping):
+        faltantes_google = _chaves_faltantes(google_cfg, _OIDC_CHAVES_PROVEDOR)
+        if faltantes_google:
+            return f"Chave(s) ausente(s) ou vazia(s) em `[auth.google]`: `{faltantes_google}`."
+
+    faltantes_padrao = _chaves_faltantes(auth_cfg, _OIDC_CHAVES_PROVEDOR)
+    return (
+        "Seção `[auth.google]` ausente (ou não é tabela) e chave(s) faltante(s) em `[auth]`: "
+        f"`{faltantes_padrao}`."
+    )
+
+
 def _disparar_login_google(provider: str | None) -> None:
     if provider is None:
         st.login()
@@ -68,6 +107,7 @@ def _renderizar_tela_login(auth_configurado: bool, provider: str | None) -> None
             "Configure `[auth]` e `[auth.google]` em `.streamlit/secrets.toml` "
             "(veja `.streamlit/secrets.toml.example`)."
         )
+        st.caption(f"Diagnóstico: {_diagnosticar_auth_nao_configurado()}")
         st.stop()
 
     col_info, _ = st.columns([2, 1])

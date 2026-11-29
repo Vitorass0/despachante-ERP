@@ -74,6 +74,26 @@ class TestConfiguracaoProvedor:
             {"auth": {"google": {"client_id": "id"}}},
         )
         assert app._obter_provedor_google() == (False, None)
+        assert "redirect_uri" in app._diagnosticar_auth_nao_configurado()
+
+    def test_diagnostico_identifica_ausencia_auth_e_chave_em_google(self, monkeypatch):
+        monkeypatch.setattr(app.st, "secrets", {"DATABASE_URL": "x"})
+        assert "Chaves de topo detectadas" in app._diagnosticar_auth_nao_configurado()
+
+        monkeypatch.setattr(
+            app.st,
+            "secrets",
+            {
+                "auth": {
+                    "redirect_uri": "https://app.streamlit.app/oauth2callback",
+                    "cookie_secret": "segredo",
+                    "google": {"client_id": "id"},
+                }
+            },
+        )
+        diag = app._diagnosticar_auth_nao_configurado()
+        assert "[auth.google]" in diag
+        assert "client_secret" in diag
 
 
 class TestAuthGate:
