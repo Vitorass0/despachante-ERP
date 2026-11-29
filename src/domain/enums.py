@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class PerfilUsuario(StrEnum):
+    ADMIN = "ADMIN"
+    OPERADOR = "OPERADOR"
+
+
+class TipoPessoa(StrEnum):
+    PF = "PF"
+    PJ = "PJ"
+
+
+class FormaPagamento(StrEnum):
+    PIX = "PIX"
+    DINHEIRO = "DINHEIRO"
+    CARTAO_CREDITO = "CARTAO_CREDITO"
+    CARTAO_DEBITO = "CARTAO_DEBITO"
+    BOLETO = "BOLETO"
+    TRANSFERENCIA = "TRANSFERENCIA"
+
+
+class StatusCompra(StrEnum):
+    ABERTA = "ABERTA"
+    CONFIRMADA = "CONFIRMADA"
+    CANCELADA = "CANCELADA"
+
+
+class TipoMovimentacaoEstoque(StrEnum):
+    ENTRADA_COMPRA = "ENTRADA_COMPRA"
+    ESTORNO_COMPRA = "ESTORNO_COMPRA"
+    SAIDA_OPERACIONAL = "SAIDA_OPERACIONAL"
+    SAIDA_CONSUMO_INTERNO = "SAIDA_CONSUMO_INTERNO"
+    AJUSTE_ENTRADA = "AJUSTE_ENTRADA"
+    AJUSTE_SAIDA = "AJUSTE_SAIDA"
+
+
+class OrigemEstoque(StrEnum):
+    COMPRA = "COMPRA"
+    ORDEM_SERVICO = "ORDEM_SERVICO"
+    MANUAL = "MANUAL"
+
+
+class TurnoAgenda(StrEnum):
+    MANHA = "MANHA"
+    TARDE = "TARDE"
+
+
+class PapelCliente(StrEnum):
+    PROPRIETARIO = "PROPRIETARIO"
+    COMPRADOR = "COMPRADOR"
+    VENDEDOR = "VENDEDOR"
+    PROCURADOR = "PROCURADOR"
+
+
+class StatusVenda(StrEnum):
+    ORCAMENTO = "ORCAMENTO"
+    CONTRATADO = "CONTRATADO"
+    CANCELADO = "CANCELADO"
+
+
+class MotivoCancelamentoVenda(StrEnum):
+    DESISTENCIA_CLIENTE = "DESISTENCIA_CLIENTE"
+    DOCUMENTACAO_IRREGULAR = "DOCUMENTACAO_IRREGULAR"
+    ERRO_LANCAMENTO = "ERRO_LANCAMENTO"
+    INADIMPLENCIA = "INADIMPLENCIA"
+    OUTRO = "OUTRO"
+
+
+class StatusOrdemServico(StrEnum):
+    AGUARDANDO_DOCUMENTOS = "AGUARDANDO_DOCUMENTOS"
+    AGUARDANDO_DUA = "AGUARDANDO_DUA"
+    EM_VISTORIA = "EM_VISTORIA"
+    PROTOCOLADO_DETRAN = "PROTOCOLADO_DETRAN"
+    PENDENCIA_DETRAN = "PENDENCIA_DETRAN"
+    CONCLUIDO = "CONCLUIDO"
+    CANCELADO = "CANCELADO"
+
+
+class MotivoPendenciaOS(StrEnum):
+    FALTA_DOCUMENTO_CLIENTE = "FALTA_DOCUMENTO_CLIENTE"
+    MULTA_OU_DEBITO_ABERTO = "MULTA_OU_DEBITO_ABERTO"
+    REPROVACAO_VISTORIA = "REPROVACAO_VISTORIA"
+    EXIGENCIA_DETRAN = "EXIGENCIA_DETRAN"
+    SISTEMA_DETRAN_INDISPONIVEL = "SISTEMA_DETRAN_INDISPONIVEL"
+
+
+class TipoTitulo(StrEnum):
+    RECEITA = "RECEITA"
+    DESPESA = "DESPESA"
+
+
+class NaturezaTitulo(StrEnum):
+    HONORARIO_SERVICO = "HONORARIO_SERVICO"
+    REPASSE_DUA_ENTRADA = "REPASSE_DUA_ENTRADA"
+    REPASSE_DUA_SAIDA = "REPASSE_DUA_SAIDA"
+    COMPRA_INSUMO = "COMPRA_INSUMO"
+    DESPESA_FIXA_OPERACIONAL = "DESPESA_FIXA_OPERACIONAL"
+    ESTORNO_REEMBOLSO = "ESTORNO_REEMBOLSO"
+
+
+class OrigemTitulo(StrEnum):
+    VENDA = "VENDA"
+    COMPRA = "COMPRA"
+    ORDEM_SERVICO = "ORDEM_SERVICO"
+    MANUAL = "MANUAL"
+
+
+class SituacaoTitulo(StrEnum):
+    ABERTO = "ABERTO"
+    PAGO = "PAGO"
+    CANCELADO = "CANCELADO"
+
+
+NATUREZAS_POR_TIPO: dict[TipoTitulo, frozenset[NaturezaTitulo]] = {
+    TipoTitulo.RECEITA: frozenset(
+        {
+            NaturezaTitulo.HONORARIO_SERVICO,
+            NaturezaTitulo.REPASSE_DUA_ENTRADA,
+        }
+    ),
+    TipoTitulo.DESPESA: frozenset(
+        {
+            NaturezaTitulo.REPASSE_DUA_SAIDA,
+            NaturezaTitulo.COMPRA_INSUMO,
+            NaturezaTitulo.DESPESA_FIXA_OPERACIONAL,
+            NaturezaTitulo.ESTORNO_REEMBOLSO,
+        }
+    ),
+}

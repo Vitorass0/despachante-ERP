@@ -1,0 +1,197 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING
+
+import streamlit as st
+
+from src.core.auth import resolver_usuario_logado, revalidar_usuario_sessao
+from src.core.clock import agora
+from src.core.exceptions import PermissaoNegadaError
+
+if TYPE_CHECKING:
+    from streamlit.navigation.page import StreamlitPage
+
+
+_OIDC_CHAVES_COMPARTILHADAS = ("redirect_uri", "cookie_secret")
+_OIDC_CHAVES_PROVEDOR = ("client_id", "client_secret", "server_metadata_url")
+
+
+def _tem_chaves_preenchidas(cfg: object, chaves: tuple[str, ...]) -> bool:
+    if not isinstance(cfg, Mapping):
+        return False
+    return all(bool(str(cfg.get(k) or "").strip()) for k in chaves)
+
+
+def _obter_provedor_google() -> tuple[bool, str | None]:
+    """Detecta configuração OIDC completa em st.secrets ([auth.google] ou [auth] padrão)."""
+    try:
+        auth_cfg = st.secrets.get("auth")
+    except Exception:
+        return False, None
+
+    if not _tem_chaves_preenchidas(auth_cfg, _OIDC_CHAVES_COMPARTILHADAS):
+        return False, None
+
+    assert isinstance(auth_cfg, Mapping)
+    if _tem_chaves_preenchidas(auth_cfg.get("google"), _OIDC_CHAVES_PROVEDOR):
+        return True, "google"
+
+    if _tem_chaves_preenchidas(auth_cfg, _OIDC_CHAVES_PROVEDOR):
+        return True, None
+
+    return False, None
+
+
+def _disparar_login_google(provider: str | None) -> None:
+    if provider is None:
+        st.login()
+    else:
+        st.login(provider)
+
+
+def _token_expirado() -> bool:
+    exp = st.user.get("exp")
+    if isinstance(exp, (int, float)) and not isinstance(exp, bool):
+        return agora().timestamp() >= float(exp)
+    return False
+
+
+def _renderizar_tela_login(auth_configurado: bool, provider: str | None) -> None:
+    st.title("🚗 ERP Despachante Detran-PE")
+    st.caption("Sistema interno de gestão operacional, estoque e financeiro.")
+    st.divider()
+
+    if not auth_configurado:
+        st.warning(
+            "Autenticação Google OIDC ainda não configurada. "
+            "Configure `[auth]` e `[auth.google]` em `.streamlit/secrets.toml` "
+            "(veja `.streamlit/secrets.toml.example`)."
+        )
+        st.stop()
+
+    col_info, _ = st.columns([2, 1])
+    with col_info:
+        st.info("Faça login com sua conta Google autorizada para acessar o sistema.")
+        if st.button("Entrar com Google", type="primary"):
+            _disparar_login_google(provider)
+    st.stop()
+
+
+def _renderizar_acesso_negado(email: str, motivo: str) -> None:
+    st.title("🚫 Acesso negado")
+    st.error(motivo)
+    if email:
+        st.caption(f"Conta autenticada no Google: `{email}`")
+    st.info(
+        "Se você precisa de acesso ao ERP, solicite ao administrador o cadastro "
+        "do seu e-mail na tabela `usuarios`."
+    )
+    if st.button("Sair / Trocar conta", type="primary"):
+        st.session_state.pop("usuario_autenticado", None)
+        st.logout()
+    st.stop()
+
+
+def _autenticar_sessao() -> dict:
+    auth_configurado, provider = _obter_provedor_google()
+
+    if not auth_configurado:
+        st.session_state.pop("usuario_autenticado", None)
+        _renderizar_tela_login(auth_configurado, provider)
+
+    if not st.user.get("is_logged_in", False):
+        st.session_state.pop("usuario_autenticado", None)
+        _renderizar_tela_login(auth_configurado, provider)
+
+    if _token_expirado():
+        st.session_state.pop("usuario_autenticado", None)
+        st.logout()
+        st.stop()
+
+    email = str(st.user.get("email") or "").strip().lower()
+    google_sub = str(st.user.get("sub") or "").strip()
+    email_verified = st.user.get("email_verified") is True
+
+    sessao_atual = st.session_state.get("usuario_autenticado")
+
+    try:
+        if (
+            not sessao_atual
+            or sessao_atual.get("email") != email
+            or sessao_atual.get("google_sub") != google_sub
+        ):
+            usuario = resolver_usuario_logado(
+                email=email,
+                google_sub=google_sub,
+                email_verified=email_verified,
+            )
+        else:
+            usuario = revalidar_usuario_sessao(sessao_atual["id"])
+    except PermissaoNegadaError as exc:
+        st.session_state.pop("usuario_autenticado", None)
+        _renderizar_acesso_negado(email, str(exc))
+    except Exception as exc:
+        st.error("Não foi possível validar suas credenciais no banco de dados.")
+        st.caption(f"Detalhe técnico: {exc}")
+        if st.button("Sair"):
+            st.session_state.pop("usuario_autenticado", None)
+            st.logout()
+            st.stop()
+        st.stop()
+
+    st.session_state["usuario_autenticado"] = usuario
+    return usuario
+
+
+def _construir_navegacao() -> StreamlitPage:
+    paginas = {
+        "Principal": [
+            st.Page(
+                "src/ui/pages/01_visao_geral.py",
+                title="Visão Geral",
+                icon="📊",
+                default=True,
+            ),
+        ],
+        "Operação e Cadastros": [
+            st.Page("src/ui/pages/02_cadastros.py", title="Cadastros", icon="📇"),
+            st.Page("src/ui/pages/03_compras.py", title="Compras", icon="🛒"),
+            st.Page("src/ui/pages/04_estoque.py", title="Estoque", icon="📦"),
+            st.Page("src/ui/pages/05_vendas_agenda.py", title="Vendas e Agenda", icon="📅"),
+            st.Page(
+                "src/ui/pages/06_operacional_detran.py",
+                title="Operacional Detran-PE",
+                icon="🏛️",
+            ),
+        ],
+        "Gestão": [
+            st.Page("src/ui/pages/07_financeiro.py", title="Financeiro", icon="💰"),
+        ],
+    }
+    return st.navigation(paginas)
+
+
+def main() -> None:
+    st.set_page_config(
+        page_title="ERP Despachante Detran-PE",
+        page_icon="🚗",
+        layout="wide",
+    )
+    usuario = _autenticar_sessao()
+
+    with st.sidebar:
+        st.markdown("### Sessão Ativa")
+        st.write(f"**{usuario['nome']}**")
+        st.caption(f"{usuario['email']} · Perfil: `{usuario['perfil']}`")
+        if st.button("Sair"):
+            st.session_state.pop("usuario_autenticado", None)
+            st.logout()
+            st.stop()
+
+    pagina = _construir_navegacao()
+    pagina.run()
+
+
+if __name__ == "__main__":
+    main()
