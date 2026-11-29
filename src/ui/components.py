@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -10,8 +10,70 @@ import streamlit as st
 
 from src.core.clock import garantir_aware_recife
 from src.core.exceptions import ErroDominio
+from src.domain.enums import (
+    FormaPagamento,
+    MotivoCancelamentoVenda,
+    MotivoPendenciaOS,
+    PapelCliente,
+    StatusOrdemServico,
+    StatusVenda,
+    TurnoAgenda,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+ROTULOS_TURNO: dict[str, str] = {
+    TurnoAgenda.MANHA: "Manhã",
+    TurnoAgenda.TARDE: "Tarde",
+}
+
+ROTULOS_PAPEL_CLIENTE: dict[str, str] = {
+    PapelCliente.PROPRIETARIO: "Proprietário",
+    PapelCliente.COMPRADOR: "Comprador",
+    PapelCliente.VENDEDOR: "Vendedor",
+    PapelCliente.PROCURADOR: "Procurador",
+}
+
+ROTULOS_STATUS_VENDA: dict[str, str] = {
+    StatusVenda.ORCAMENTO: "Orçamento",
+    StatusVenda.CONTRATADO: "Contratado",
+    StatusVenda.CANCELADO: "Cancelado",
+}
+
+ROTULOS_MOTIVO_CANCELAMENTO: dict[str, str] = {
+    MotivoCancelamentoVenda.DESISTENCIA_CLIENTE: "Desistência do cliente",
+    MotivoCancelamentoVenda.DOCUMENTACAO_IRREGULAR: "Documentação irregular",
+    MotivoCancelamentoVenda.ERRO_LANCAMENTO: "Erro de lançamento",
+    MotivoCancelamentoVenda.INADIMPLENCIA: "Inadimplência",
+    MotivoCancelamentoVenda.OUTRO: "Outro",
+}
+
+ROTULOS_STATUS_OS: dict[str, str] = {
+    StatusOrdemServico.AGUARDANDO_DOCUMENTOS: "Aguardando Documentos",
+    StatusOrdemServico.AGUARDANDO_DUA: "Aguardando DUA",
+    StatusOrdemServico.EM_VISTORIA: "Em Vistoria",
+    StatusOrdemServico.PROTOCOLADO_DETRAN: "Protocolado no Detran-PE",
+    StatusOrdemServico.PENDENCIA_DETRAN: "Pendência no Detran-PE",
+    StatusOrdemServico.CONCLUIDO: "Concluído",
+    StatusOrdemServico.CANCELADO: "Cancelado",
+}
+
+ROTULOS_MOTIVO_PENDENCIA: dict[str, str] = {
+    MotivoPendenciaOS.FALTA_DOCUMENTO_CLIENTE: "Falta de documento do cliente",
+    MotivoPendenciaOS.MULTA_OU_DEBITO_ABERTO: "Multa ou débito em aberto",
+    MotivoPendenciaOS.REPROVACAO_VISTORIA: "Reprovação na vistoria",
+    MotivoPendenciaOS.EXIGENCIA_DETRAN: "Exigência do Detran-PE",
+    MotivoPendenciaOS.SISTEMA_DETRAN_INDISPONIVEL: "Sistema do Detran-PE indisponível",
+}
+
+ROTULOS_FORMA_PAGAMENTO: dict[str, str] = {
+    FormaPagamento.PIX: "PIX",
+    FormaPagamento.DINHEIRO: "Dinheiro",
+    FormaPagamento.CARTAO_CREDITO: "Cartão de Crédito",
+    FormaPagamento.CARTAO_DEBITO: "Cartão de Débito",
+    FormaPagamento.BOLETO: "Boleto",
+    FormaPagamento.TRANSFERENCIA: "Transferência",
+}
 
 
 def render_pagina_em_construcao(titulo: str, resumo: str) -> None:
@@ -111,3 +173,12 @@ def formatar_data_hora_recife(dt: datetime | None) -> str:
     if dt is None:
         return "—"
     return garantir_aware_recife(dt).strftime("%d/%m/%Y %H:%M")
+
+
+def formatar_data_br(valor: date | None) -> str:
+    """Formata uma data como DD/MM/AAAA."""
+    if valor is None:
+        return "—"
+    if isinstance(valor, datetime):
+        return garantir_aware_recife(valor).strftime("%d/%m/%Y")
+    return valor.strftime("%d/%m/%Y")
