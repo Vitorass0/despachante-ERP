@@ -14,9 +14,13 @@ from src.domain.enums import (
     FormaPagamento,
     MotivoCancelamentoVenda,
     MotivoPendenciaOS,
+    NaturezaTitulo,
+    OrigemTitulo,
     PapelCliente,
+    SituacaoTitulo,
     StatusOrdemServico,
     StatusVenda,
+    TipoTitulo,
     TurnoAgenda,
 )
 
@@ -73,6 +77,40 @@ ROTULOS_FORMA_PAGAMENTO: dict[str, str] = {
     FormaPagamento.CARTAO_DEBITO: "Cartão de Débito",
     FormaPagamento.BOLETO: "Boleto",
     FormaPagamento.TRANSFERENCIA: "Transferência",
+}
+
+ROTULOS_TIPO_TITULO: dict[str, str] = {
+    TipoTitulo.RECEITA: "Receita",
+    TipoTitulo.DESPESA: "Despesa",
+}
+
+ROTULOS_NATUREZA_TITULO: dict[str, str] = {
+    NaturezaTitulo.HONORARIO_SERVICO: "Honorários de Serviço",
+    NaturezaTitulo.REPASSE_DUA_ENTRADA: "Repasse DUA (Entrada)",
+    NaturezaTitulo.REPASSE_DUA_SAIDA: "Repasse DUA (Saída)",
+    NaturezaTitulo.COMPRA_INSUMO: "Compra de Insumos",
+    NaturezaTitulo.DESPESA_FIXA_OPERACIONAL: "Despesa Fixa Operacional",
+    NaturezaTitulo.ESTORNO_REEMBOLSO: "Estorno / Reembolso",
+}
+
+ROTULOS_ORIGEM_TITULO: dict[str, str] = {
+    OrigemTitulo.VENDA: "Venda",
+    OrigemTitulo.COMPRA: "Compra",
+    OrigemTitulo.ORDEM_SERVICO: "Ordem de Serviço",
+    OrigemTitulo.MANUAL: "Manual",
+}
+
+ROTULOS_SITUACAO_TITULO: dict[str, str] = {
+    SituacaoTitulo.ABERTO: "Aberto",
+    SituacaoTitulo.PAGO: "Pago",
+    SituacaoTitulo.CANCELADO: "Cancelado",
+}
+
+_CORES_BADGE_TITULO: dict[str, str] = {
+    SituacaoTitulo.ABERTO.value: "orange",
+    SituacaoTitulo.PAGO.value: "green",
+    SituacaoTitulo.CANCELADO.value: "gray",
+    "ATRASADO": "red",
 }
 
 
@@ -139,14 +177,81 @@ def executar_escrita_ui(
 
 
 def formatar_brl(valor: Decimal | int | float | None) -> str:
-    """Formata valor numérico como moeda brasileira (R$ 1.234,56)."""
+    """Formata valor numérico como moeda brasileira (R$ 1.234,56 ou -R$ 1.234,56)."""
     if valor is None:
         return "—"
     numero = Decimal(str(valor))
     if numero == 0:
         numero = Decimal("0.00")
-    formatado = f"{numero:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"R$ {formatado}"
+    sinal = "-" if numero < 0 else ""
+    abs_num = abs(numero)
+    formatado = f"{abs_num:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{sinal}R$ {formatado}"
+
+
+def resolver_status_visual_titulo(situacao: str, *, em_atraso: bool = False) -> str:
+    """Resolve o status visual do título, destacando ATRASADO sempre que em_atraso=True."""
+    if situacao == SituacaoTitulo.CANCELADO:
+        return SituacaoTitulo.CANCELADO.value
+    if situacao == SituacaoTitulo.PAGO:
+        return SituacaoTitulo.PAGO.value
+    if em_atraso or situacao == "ATRASADO":
+        return "ATRASADO"
+    return SituacaoTitulo.ABERTO.value
+
+
+def formatar_badge_status_titulo(
+    situacao: str,
+    *,
+    em_atraso: bool = False,
+    total_pago: Decimal | int | float | None = None,
+) -> str:
+    """Retorna selo textual para situação do título (ABERTO, PAGO, CANCELADO, ATRASADO)."""
+    status_visual = resolver_status_visual_titulo(situacao, em_atraso=em_atraso)
+    pago_dec = Decimal(str(total_pago)) if total_pago is not None else Decimal("0.00")
+    tem_parcial = pago_dec > Decimal("0.00") and status_visual in (
+        SituacaoTitulo.ABERTO.value,
+        "ATRASADO",
+    )
+
+    if status_visual == "ATRASADO":
+        return "🔴 ATRASADO (Parcial)" if tem_parcial else "🔴 ATRASADO"
+    if status_visual == SituacaoTitulo.PAGO:
+        return "🟢 PAGO"
+    if status_visual == SituacaoTitulo.CANCELADO:
+        return "⚪ CANCELADO"
+    return "🟡 ABERTO (Parcial)" if tem_parcial else "🟡 ABERTO"
+
+
+def render_badge_status_titulo(
+    situacao: str,
+    *,
+    em_atraso: bool = False,
+    total_pago: Decimal | int | float | None = None,
+) -> None:
+    """Renderiza badge visual de situação do título no card de detalhes."""
+    status_visual = resolver_status_visual_titulo(situacao, em_atraso=em_atraso)
+    pago_dec = Decimal(str(total_pago)) if total_pago is not None else Decimal("0.00")
+    tem_parcial = pago_dec > Decimal("0.00") and status_visual in (
+        SituacaoTitulo.ABERTO.value,
+        "ATRASADO",
+    )
+    rotulo = f"{status_visual} · PARCIAL" if tem_parcial else status_visual
+    cor = _CORES_BADGE_TITULO.get(status_visual, "gray")
+
+    if hasattr(st, "badge"):
+        icones = {
+            "ATRASADO": "🚨",
+            SituacaoTitulo.ABERTO.value: "⏳",
+            SituacaoTitulo.PAGO.value: "✅",
+            SituacaoTitulo.CANCELADO.value: "🚫",
+        }
+        st.badge(rotulo, icon=icones.get(status_visual), color=cor)
+        return
+
+    st.markdown(
+        f"**{formatar_badge_status_titulo(situacao, em_atraso=em_atraso, total_pago=total_pago)}**"
+    )
 
 
 def formatar_cpf_cnpj(valor: str | None) -> str:
