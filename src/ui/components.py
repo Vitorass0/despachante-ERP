@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -54,6 +54,26 @@ def exibir_flash_sucesso(chave: str) -> None:
     mensagem = st.session_state.pop(f"_flash_{chave}", None)
     if mensagem:
         st.success(mensagem)
+
+
+def executar_escrita_ui(
+    flash_chave: str,
+    mensagem_sucesso: str,
+    acao: Callable[[], Any],
+    *,
+    ao_sucesso: Callable[[], None] | None = None,
+) -> None:
+    """Executa escrita via service, trata erros de domínio, limpa cache e recarrega."""
+    try:
+        acao()
+    except Exception as exc:
+        exibir_erro_dominio(exc)
+        return
+    if ao_sucesso is not None:
+        ao_sucesso()
+    st.cache_data.clear()
+    registrar_flash_sucesso(flash_chave, mensagem_sucesso)
+    st.rerun()
 
 
 def formatar_brl(valor: Decimal | int | float | None) -> str:
