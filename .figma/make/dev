@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cors_args=()
+if [[ -n "${FIGMA_PUBLIC_URL:-}" ]]; then
+  cors_args=(--server.corsAllowedOrigins "${FIGMA_PUBLIC_URL%/}")
+fi
+
+exec python -m streamlit run app.py \
+  --server.address 0.0.0.0 \
+  --server.port "$PORT" \
+  --server.headless true \
+  "${cors_args[@]}"

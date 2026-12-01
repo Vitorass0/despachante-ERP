@@ -31,6 +31,10 @@ from src.ui.components import (
     formatar_data_hora_recife,
     obter_usuario_sessao,
     render_badge_status_titulo,
+    render_barra_quitacao,
+    render_cabecalho_pagina,
+    render_cabecalho_secao,
+    render_pill_html,
 )
 
 _NATUREZAS_RECEBER: tuple[NaturezaTitulo, ...] = (
@@ -138,21 +142,30 @@ def _render_detalhe_e_baixa_titulo(
         if em_atraso:
             if total_pago > Decimal("0.00"):
                 st.warning(
-                    f"⚠️ Título em ATRASO (com pagamento parcial): já foram pagos "
+                    f"Título em ATRASO (com pagamento parcial): já foram pagos "
                     f"{formatar_brl(total_pago)}, restando {formatar_brl(saldo_aberto)} "
-                    f"vencidos em {formatar_data_br(detalhe['data_vencimento'])}."
+                    f"vencidos em {formatar_data_br(detalhe['data_vencimento'])}.",
+                    icon=":material/warning:",
                 )
             else:
                 venc_fmt = formatar_data_br(detalhe["data_vencimento"])
                 st.warning(
-                    f"⚠️ Título em ATRASO: vencido em {venc_fmt} "
-                    f"com saldo em aberto de {formatar_brl(saldo_aberto)}."
+                    f"Título em ATRASO: vencido em {venc_fmt} "
+                    f"com saldo em aberto de {formatar_brl(saldo_aberto)}.",
+                    icon=":material/warning:",
                 )
 
         m1, m2, m3 = st.columns(3)
         m1.metric("Valor Original", formatar_brl(valor_original))
         m2.metric("Total Pago", formatar_brl(total_pago))
         m3.metric("Saldo em Aberto", formatar_brl(saldo_aberto))
+
+        render_barra_quitacao(
+            valor_original=valor_original,
+            total_pago=total_pago,
+            em_atraso=em_atraso,
+            cancelado=(situacao == SituacaoTitulo.CANCELADO),
+        )
 
         st.caption(
             f"Natureza: **{natureza_rot}** · Origem: **{origem_rot}** · "
@@ -168,9 +181,15 @@ def _render_detalhe_e_baixa_titulo(
         if situacao == SituacaoTitulo.CANCELADO:
             motivo = detalhe.get("motivo_cancelamento") or "—"
             cancelado_em = formatar_data_hora_recife(detalhe.get("cancelado_em"))
-            st.info(f"Título cancelado em {cancelado_em}. Motivo: {motivo}")
+            st.info(
+                f"Título cancelado em {cancelado_em}. Motivo: {motivo}",
+                icon=":material/cancel:",
+            )
         elif situacao == SituacaoTitulo.PAGO or saldo_aberto <= Decimal("0.00"):
-            st.success("Título totalmente quitado. Saldo em aberto: R$ 0,00.")
+            st.success(
+                "Título totalmente quitado. Saldo em aberto: R$ 0,00.",
+                icon=":material/check_circle:",
+            )
         else:
             st.markdown(f"##### Registrar {rotulo_baixa} (Parcial ou Total)")
             st.caption(f"Saldo disponível para baixa: {formatar_brl(saldo_aberto)}")
@@ -202,7 +221,9 @@ def _render_detalhe_e_baixa_titulo(
                     key=f"fin_{tab_key}_obs_{sel_id}_{versao_baixa}",
                 )
 
-                if st.form_submit_button("Registrar Baixa", type="primary"):
+                if st.form_submit_button(
+                    "Registrar Baixa", type="primary", icon=":material/payments:"
+                ):
                     valor_dec = _quantizar_moeda(valor_input)
                     executar_escrita_ui(
                         flash_chave,
@@ -308,12 +329,16 @@ def _render_aba_titulos(
 
     if qtd_atrasados > 0:
         st.warning(
-            f"⚠️ Atenção: {qtd_atrasados} título(s) em atraso nos resultados exibidos "
-            "(títulos com pagamento parcial continuam destacados como ATRASADO até a quitação)."
+            f"Atenção: {qtd_atrasados} título(s) em atraso nos resultados exibidos "
+            "(títulos com pagamento parcial continuam destacados como ATRASADO até a quitação).",
+            icon=":material/warning:",
         )
 
     if not titulos:
-        st.info("Nenhum título financeiro encontrado para os filtros selecionados.")
+        st.info(
+            "Nenhum título financeiro encontrado para os filtros selecionados.",
+            icon=":material/search_off:",
+        )
         return
 
     st.dataframe(
@@ -398,8 +423,15 @@ def _render_aba_fluxo_caixa() -> None:
         exibir_erro_dominio(exc)
         return
 
-    st.markdown("### Consolidação de Caixa (Realizado x Projetado)")
     with st.container(border=True):
+        render_cabecalho_secao(
+            "Consolidação de Caixa (Realizado x Projetado)",
+            "Posição líquida realizada no período versus projeção considerando carteira em aberto.",
+            pill=(
+                f"{formatar_data_br(data_inicio)} a {formatar_data_br(data_fim)}",
+                "brand",
+            ),
+        )
         k1, k2, k3, k4 = st.columns(4)
         k1.metric("Saldo Realizado (Caixa)", formatar_brl(resumo["saldo_realizado"]))
         k2.metric(
@@ -429,18 +461,33 @@ def _render_aba_fluxo_caixa() -> None:
             f"**{formatar_brl(resumo['saldo_projetado_periodo'])}**"
         )
 
-    st.markdown("### Separação por Natureza (Honorários x Repasses DUA x Insumos)")
+    render_cabecalho_secao(
+        "Separação Econômica por Natureza (Honorários x Repasses DUA x Despesas)",
+        "Isolamento contábil entre receita própria do escritório e taxas repassadas ao Detran-PE.",
+    )
     col_hon, col_dua, col_desp = st.columns(3)
 
     with col_hon:
         with st.container(border=True):
-            st.markdown("**Honorários (Receita Real)**")
+            st.markdown(
+                f'<div class="erp-eyebrow-row">'
+                f"<strong>Honorários (Receita Própria)</strong>"
+                f'{render_pill_html("Margem Operacional", "ok")}'
+                f"</div>",
+                unsafe_allow_html=True,
+            )
             st.metric("Honorários Recebidos", formatar_brl(resumo["honorarios_recebidos"]))
             st.metric("Honorários a Receber", formatar_brl(resumo["honorarios_a_receber"]))
 
     with col_dua:
         with st.container(border=True):
-            st.markdown("**Repasses DUA (Detran-PE)**")
+            st.markdown(
+                f'<div class="erp-eyebrow-row">'
+                f"<strong>Repasses DUA (Detran-PE)</strong>"
+                f'{render_pill_html("Conta Transitória", "warn")}'
+                f"</div>",
+                unsafe_allow_html=True,
+            )
             st.metric("DUA Entradas (Recebidas)", formatar_brl(resumo["repasse_dua_entradas"]))
             st.metric("DUA Saídas (Pagas)", formatar_brl(resumo["repasse_dua_saidas"]))
             st.metric("Variação DUA Realizada", formatar_brl(resumo["variacao_dua_realizada"]))
@@ -451,7 +498,13 @@ def _render_aba_fluxo_caixa() -> None:
 
     with col_desp:
         with st.container(border=True):
-            st.markdown("**Compras de Insumos e Despesas**")
+            st.markdown(
+                f'<div class="erp-eyebrow-row">'
+                f"<strong>Insumos e Custos Operacionais</strong>"
+                f'{render_pill_html("Saídas Próprias", "neutral")}'
+                f"</div>",
+                unsafe_allow_html=True,
+            )
             st.metric("Compras de Insumos Pagas", formatar_brl(resumo["compras_insumos_pagas"]))
             st.metric("Compras de Insumos a Pagar", formatar_brl(resumo["compras_insumos_a_pagar"]))
             st.caption(
@@ -463,40 +516,50 @@ def _render_aba_fluxo_caixa() -> None:
                 f"{formatar_brl(resumo['estornos_reembolsos_a_pagar'])}"
             )
 
-    st.markdown("### Extrato Cronológico de Baixas no Período")
-    if not extrato:
-        st.info("Nenhuma baixa financeira registrada no período selecionado.")
-        return
+    with st.container(border=True):
+        render_cabecalho_secao(
+            "Extrato Cronológico de Baixas no Período",
+            "Livro razão de recebimentos e pagamentos efetivamente liquidados.",
+            pill=(f"{len(extrato)} baixa(s)", "neutral"),
+        )
+        if not extrato:
+            st.info(
+                "Nenhuma baixa financeira registrada no período selecionado.",
+                icon=":material/history:",
+            )
+            return
 
-    st.dataframe(
-        [
-            {
-                "Data/Hora (Recife)": formatar_data_hora_recife(b["ocorrido_em"]),
-                "Seq": b["seq"],
-                "Tipo": ROTULOS_TIPO_TITULO.get(b["tipo"], b["tipo"]),
-                "Natureza": ROTULOS_NATUREZA_TITULO.get(b["natureza"], b["natureza"]),
-                "Título": b["titulo_descricao"],
-                "Origem": ROTULOS_ORIGEM_TITULO.get(b["origem_tipo"], b["origem_tipo"]),
-                "Forma de Pagamento": ROTULOS_FORMA_PAGAMENTO.get(
-                    b["forma_pagamento"], b["forma_pagamento"]
-                ),
-                "Valor": formatar_brl(b["valor_pago"]),
-                "Observação": b.get("observacao") or "—",
-                "Responsável": b["usuario_nome"],
-            }
-            for b in extrato
-        ],
-        width="stretch",
-        hide_index=True,
-    )
+        st.dataframe(
+            [
+                {
+                    "Data/Hora (Recife)": formatar_data_hora_recife(b["ocorrido_em"]),
+                    "Seq": b["seq"],
+                    "Tipo": ROTULOS_TIPO_TITULO.get(b["tipo"], b["tipo"]),
+                    "Natureza": ROTULOS_NATUREZA_TITULO.get(b["natureza"], b["natureza"]),
+                    "Título": b["titulo_descricao"],
+                    "Origem": ROTULOS_ORIGEM_TITULO.get(b["origem_tipo"], b["origem_tipo"]),
+                    "Forma de Pagamento": ROTULOS_FORMA_PAGAMENTO.get(
+                        b["forma_pagamento"], b["forma_pagamento"]
+                    ),
+                    "Valor": formatar_brl(b["valor_pago"]),
+                    "Observação": b.get("observacao") or "—",
+                    "Responsável": b["usuario_nome"],
+                }
+                for b in extrato
+            ],
+            width="stretch",
+            hide_index=True,
+        )
 
 
 def main() -> None:
     usuario = obter_usuario_sessao()
-    st.title("💰 Financeiro")
-    st.caption(
+    render_cabecalho_pagina(
+        "Financeiro",
         "Gestão de Contas a Receber e a Pagar, registro de baixas parciais/totais "
-        "e consolidação do Fluxo de Caixa (Honorários x Repasses Detran-PE x Insumos)."
+        "e consolidação do Fluxo de Caixa (Honorários x Repasses Detran-PE x Insumos).",
+        modulo="TESOURARIA & CONCILIAÇÃO · LEDGER FINANCEIRO",
+        usuario=usuario,
     )
 
     aba_receber, aba_pagar, aba_fluxo = st.tabs(

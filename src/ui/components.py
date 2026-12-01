@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import logging
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
@@ -23,6 +24,7 @@ from src.domain.enums import (
     TipoTitulo,
     TurnoAgenda,
 )
+from src.ui.styles import aplicar_tema_enterprise
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -241,10 +243,10 @@ def render_badge_status_titulo(
 
     if hasattr(st, "badge"):
         icones = {
-            "ATRASADO": "🚨",
-            SituacaoTitulo.ABERTO.value: "⏳",
-            SituacaoTitulo.PAGO.value: "✅",
-            SituacaoTitulo.CANCELADO.value: "🚫",
+            "ATRASADO": ":material/error:",
+            SituacaoTitulo.ABERTO.value: ":material/schedule:",
+            SituacaoTitulo.PAGO.value: ":material/check_circle:",
+            SituacaoTitulo.CANCELADO.value: ":material/cancel:",
         }
         st.badge(rotulo, icon=icones.get(status_visual), color=cor)
         return
@@ -287,3 +289,249 @@ def formatar_data_br(valor: date | None) -> str:
     if isinstance(valor, datetime):
         return garantir_aware_recife(valor).strftime("%d/%m/%Y")
     return valor.strftime("%d/%m/%Y")
+
+
+def esc(valor: Any) -> str:
+    """Escapa texto dinâmico para interpolação segura em fragmentos HTML."""
+    if valor is None:
+        return "—"
+    return html.escape(str(valor), quote=True)
+
+
+def render_pill_html(texto: str, variante: str = "neutral") -> str:
+    """Gera HTML de pílula semântica (brand, ok, warn, err, neutral)."""
+    classe = f"erp-pill erp-pill-{variante}"
+    return f'<span class="{classe}">{esc(texto)}</span>'
+
+
+def render_cabecalho_pagina(
+    titulo: str,
+    subtitulo: str,
+    *,
+    modulo: str,
+    usuario: Mapping[str, Any] | None = None,
+    pills_extra: list[tuple[str, str]] | None = None,
+) -> None:
+    """Aplica o Design System e renderiza cabeçalho padronizado de página."""
+    aplicar_tema_enterprise()
+    pills_html: list[str] = []
+    if pills_extra:
+        for txt, var in pills_extra:
+            pills_html.append(render_pill_html(txt, var))
+    if usuario and usuario.get("perfil"):
+        perfil = str(usuario["perfil"])
+        var_perfil = "brand" if perfil == "ADMIN" else "neutral"
+        pills_html.append(render_pill_html(f"Perfil: {perfil}", var_perfil))
+    pills_html.append(render_pill_html("America/Recife", "neutral"))
+
+    bloco_pills = "".join(pills_html)
+    st.markdown(
+        f'<div class="erp-eyebrow-row">'
+        f'<span class="erp-eyebrow">{esc(modulo)}</span>'
+        f'<div class="erp-pills-inline">{bloco_pills}</div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+    st.title(titulo)
+    st.caption(subtitulo)
+
+
+def render_cabecalho_secao(
+    titulo: str,
+    subtitulo: str | None = None,
+    *,
+    pill: tuple[str, str] | None = None,
+) -> None:
+    """Renderiza divisor semântico de seção com título, subtítulo e pílula opcional."""
+    pill_html = render_pill_html(pill[0], pill[1]) if pill else ""
+    sub_html = f'<div class="erp-sec-sub">{esc(subtitulo)}</div>' if subtitulo else ""
+    st.markdown(
+        f'<div class="erp-sec-header">'
+        f"<div>"
+        f'<div class="erp-sec-title">{esc(titulo)}</div>'
+        f"{sub_html}"
+        f"</div>"
+        f"{pill_html}"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_banner_operacional(
+    *,
+    nivel: str,
+    titulo: str,
+    descricao: str,
+    pills: list[tuple[str, str]] | None = None,
+) -> None:
+    """Renderiza faixa executiva de saúde operacional (ok, warn, err)."""
+    bloco_pills = "".join(render_pill_html(t, v) for t, v in (pills or []))
+    st.markdown(
+        f'<div class="erp-banner erp-banner-{esc(nivel)}">'
+        f"<div>"
+        f'<div class="erp-banner-title">{esc(titulo)}</div>'
+        f'<div class="erp-banner-desc">{esc(descricao)}</div>'
+        f"</div>"
+        f'<div class="erp-pills-inline">{bloco_pills}</div>'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_kv_card(titulo: str, linhas: list[tuple[str, str, bool]]) -> None:
+    """Renderiza cartão chave-valor estruturado (chave, valor, codigo_mono)."""
+    itens_html: list[str] = []
+    for chave, valor, usar_mono in linhas:
+        val_fmt = f'<span class="erp-mono">{esc(valor)}</span>' if usar_mono else esc(valor)
+        itens_html.append(
+            f'<div class="erp-kv-row">'
+            f'<span class="erp-kv-key">{esc(chave)}</span>'
+            f'<span class="erp-kv-val">{val_fmt}</span>'
+            f"</div>"
+        )
+    corpo = "".join(itens_html)
+    st.markdown(
+        f'<div class="erp-kv-card">'
+        f'<div class="erp-kv-heading">{esc(titulo)}</div>'
+        f"{corpo}"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_stepper_os(
+    *,
+    status_atual: str,
+    exige_vistoria: bool,
+    ja_passou_por_vistoria: bool,
+    dua_repassada: bool,
+    insumos_baixados: bool,
+) -> None:
+    """Renderiza esteira visual horizontal de etapas da Ordem de Serviço no Detran-PE."""
+    etapas: list[tuple[str, str]] = [
+        (StatusOrdemServico.AGUARDANDO_DOCUMENTOS.value, "1. Documentação"),
+    ]
+    mostrar_vistoria = exige_vistoria or ja_passou_por_vistoria
+    if mostrar_vistoria:
+        etapas.append((StatusOrdemServico.EM_VISTORIA.value, "2. Vistoria"))
+    num_dua = 3 if mostrar_vistoria else 2
+    etapas.append((StatusOrdemServico.AGUARDANDO_DUA.value, f"{num_dua}. Guia DUA"))
+    etapas.append((StatusOrdemServico.PROTOCOLADO_DETRAN.value, f"{num_dua + 1}. Protocolo Detran"))
+    etapas.append((StatusOrdemServico.CONCLUIDO.value, f"{num_dua + 2}. Concluído"))
+
+    codigos = [cod for cod, _ in etapas]
+    em_pendencia = status_atual == StatusOrdemServico.PENDENCIA_DETRAN.value
+    cancelado = status_atual == StatusOrdemServico.CANCELADO.value
+    concluido = status_atual == StatusOrdemServico.CONCLUIDO.value
+
+    idx_ativo = codigos.index(status_atual) if status_atual in codigos else -1
+    blocos_html: list[str] = []
+    for idx, (cod, rotulo) in enumerate(etapas):
+        if concluido:
+            classe = "erp-step erp-step-done"
+            simbolo = "✓"
+        elif cancelado:
+            classe = "erp-step erp-step-todo"
+            simbolo = "–"
+        elif em_pendencia:
+            if cod == StatusOrdemServico.AGUARDANDO_DOCUMENTOS.value or (
+                cod == StatusOrdemServico.EM_VISTORIA.value and ja_passou_por_vistoria
+            ) or (cod == StatusOrdemServico.AGUARDANDO_DUA.value and dua_repassada):
+                classe = "erp-step erp-step-done"
+                simbolo = "✓"
+            elif cod == StatusOrdemServico.PROTOCOLADO_DETRAN.value:
+                classe = "erp-step erp-step-blocked"
+                simbolo = "!"
+            else:
+                classe = "erp-step erp-step-todo"
+                simbolo = str(idx + 1)
+        elif idx < idx_ativo:
+            classe = "erp-step erp-step-done"
+            simbolo = "✓"
+        elif idx == idx_ativo:
+            classe = "erp-step erp-step-active"
+            simbolo = str(idx + 1)
+        else:
+            classe = "erp-step erp-step-todo"
+            simbolo = str(idx + 1)
+
+        blocos_html.append(
+            f'<div class="{classe}">'
+            f'<span class="erp-step-dot">{simbolo}</span>'
+            f'<span class="erp-step-label">{esc(rotulo)}</span>'
+            f"</div>"
+        )
+
+    pills_apoio = [
+        render_pill_html(
+            "Insumos: Baixados" if insumos_baixados else "Insumos: Pendentes",
+            "ok" if insumos_baixados else "neutral",
+        ),
+        render_pill_html(
+            "DUA: Repassada" if dua_repassada else "DUA: Pendente",
+            "ok" if dua_repassada else "warn",
+        ),
+    ]
+    if exige_vistoria:
+        pills_apoio.append(
+            render_pill_html(
+                "Vistoria: Realizada" if ja_passou_por_vistoria else "Vistoria: Obrigatória",
+                "ok" if ja_passou_por_vistoria else "warn",
+            )
+        )
+    else:
+        pills_apoio.append(render_pill_html("Vistoria: Dispensada", "neutral"))
+
+    if em_pendencia:
+        pills_apoio.insert(0, render_pill_html("Retida em Pendência Detran-PE", "err"))
+
+    st.markdown(
+        f'<div class="erp-stepper">{"".join(blocos_html)}</div>'
+        f'<div class="erp-pills-inline" style="margin-bottom:0.75rem;">'
+        f'{"".join(pills_apoio)}'
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def render_barra_quitacao(
+    *,
+    valor_original: Decimal,
+    total_pago: Decimal,
+    em_atraso: bool,
+    cancelado: bool = False,
+) -> None:
+    """Renderiza barra visual de progresso de liquidação financeira do título."""
+    if cancelado or valor_original <= Decimal("0.00"):
+        pct = 0.0
+    else:
+        pct = float(min(Decimal("100.00"), (total_pago / valor_original) * Decimal("100.00")))
+
+    if cancelado:
+        cor = "#94A3B8"
+        rotulo = "Título cancelado"
+    elif pct >= 100.0:
+        cor = "#059669"
+        rotulo = "100% quitado"
+    elif em_atraso:
+        cor = "#DC2626"
+        rotulo = f"{pct:.0f}% quitado · Saldo vencido"
+    elif pct > 0.0:
+        cor = "#D97706"
+        rotulo = f"{pct:.0f}% quitado (parcial)"
+    else:
+        cor = "#0F4C81"
+        rotulo = "0% quitado · Aguardando baixa"
+
+    st.markdown(
+        f'<div class="erp-prog-wrap">'
+        f'<div class="erp-prog-meta">'
+        f"<span>Progresso de Liquidação</span>"
+        f"<span>{esc(rotulo)}</span>"
+        f"</div>"
+        f'<div class="erp-prog-track">'
+        f'<div class="erp-prog-bar" style="width:{pct:.1f}%;background:{cor};"></div>'
+        f"</div>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
