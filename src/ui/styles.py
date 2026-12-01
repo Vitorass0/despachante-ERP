@@ -98,6 +98,60 @@ h1 {
   padding-top: 1.65rem;
 }
 
+.erp-sel-selo {
+  margin-top: 1.72rem;
+  min-height: 2.48rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem 0.75rem;
+  border-radius: 8px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+  border: 1px solid var(--erp-border);
+  border-left-width: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.erp-sel-err {
+  background: #FEF2F2;
+  color: #991B1B;
+  border-color: #FECACA;
+  border-left-color: #DC2626;
+}
+
+.erp-sel-warn {
+  background: #FFFBEB;
+  color: #92400E;
+  border-color: #FDE68A;
+  border-left-color: #D97706;
+}
+
+.erp-sel-ok {
+  background: #ECFDF5;
+  color: #065F46;
+  border-color: #A7F3D0;
+  border-left-color: #059669;
+}
+
+.erp-sel-brand {
+  background: #EFF6FF;
+  color: #1E40AF;
+  border-color: #BFDBFE;
+  border-left-color: #0F4C81;
+}
+
+.erp-sel-neutral {
+  background: #F1F5F9;
+  color: #475569;
+  border-color: #CBD5E1;
+  border-left-color: #64748B;
+}
+
 [data-testid="stMetricLabel"] p {
   font-size: 0.73rem !important;
   font-weight: 600 !important;

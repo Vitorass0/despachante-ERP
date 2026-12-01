@@ -14,6 +14,7 @@ from src.services import estoque_service, financeiro_service, operacional_servic
 from src.ui.components import (
     ROTULOS_NATUREZA_TITULO,
     ROTULOS_STATUS_OS,
+    estilizar_tabela_status,
     exibir_erro_dominio,
     formatar_badge_status_titulo,
     formatar_brl,
@@ -58,11 +59,11 @@ def _quantizar_moeda(valor: Any) -> Decimal:
 def _classificar_sla_os(os_row: dict[str, Any], hoje_recife: date) -> tuple[int, str] | None:
     prazo = os_row["data_prazo_sla"]
     if os_row.get("sla_atrasado") or prazo < hoje_recife:
-        return (0, "🔴 ATRASADO")
+        return (0, "ATRASADO")
     if prazo == hoje_recife:
-        return (1, "🟠 VENCE HOJE")
+        return (1, "VENCE HOJE")
     if prazo <= hoje_recife + timedelta(days=_JANELA_SLA_VENCENDO_DIAS):
-        return (2, "🟡 VENCE EM BREVE")
+        return (2, "VENCE EM BREVE")
     return None
 
 
@@ -74,7 +75,7 @@ def _formatar_alerta_conta(titulo: dict[str, Any]) -> str:
             total_pago=titulo.get("total_pago"),
         )
     pago_dec = _quantizar_moeda(titulo.get("total_pago") or Decimal("0.00"))
-    return "🟠 VENCE HOJE (Parcial)" if pago_dec > Decimal("0.00") else "🟠 VENCE HOJE"
+    return "VENCE HOJE (Parcial)" if pago_dec > Decimal("0.00") else "VENCE HOJE"
 
 
 def _render_os_por_status(os_ativas: list[dict[str, Any]], hoje_recife: date) -> None:
@@ -170,25 +171,28 @@ def _render_sla_critico(
             )
 
         st.dataframe(
-            [
-                {
-                    "Situação SLA": selo_sla,
-                    "Venda": f"#{os_row['codigo_venda']}",
-                    "Cliente": os_row["cliente_nome"],
-                    "Veículo / Placa": (
-                        f"{os_row['veiculo_marca_modelo']} "
-                        f"({formatar_placa(os_row.get('veiculo_placa'))})"
-                    ),
-                    "Serviço": os_row["servico_nome"],
-                    "Status Atual": ROTULOS_STATUS_OS.get(
-                        os_row["status_atual"], os_row["status_atual"]
-                    ),
-                    "Prazo SLA": formatar_data_br(os_row["data_prazo_sla"]),
-                    "DUA Repassada": "Sim" if os_row.get("dua_repassada") else "Não",
-                    "Responsável": os_row["responsavel_nome"],
-                }
-                for _, selo_sla, os_row in os_sla_critico
-            ],
+            estilizar_tabela_status(
+                [
+                    {
+                        "Situação SLA": selo_sla,
+                        "Venda": f"#{os_row['codigo_venda']}",
+                        "Cliente": os_row["cliente_nome"],
+                        "Veículo / Placa": (
+                            f"{os_row['veiculo_marca_modelo']} "
+                            f"({formatar_placa(os_row.get('veiculo_placa'))})"
+                        ),
+                        "Serviço": os_row["servico_nome"],
+                        "Status Atual": ROTULOS_STATUS_OS.get(
+                            os_row["status_atual"], os_row["status_atual"]
+                        ),
+                        "Prazo SLA": formatar_data_br(os_row["data_prazo_sla"]),
+                        "DUA Repassada": "Sim" if os_row.get("dua_repassada") else "Não",
+                        "Responsável": os_row["responsavel_nome"],
+                    }
+                    for _, selo_sla, os_row in os_sla_critico
+                ],
+                ("Situação SLA", "Status Atual", "DUA Repassada"),
+            ),
             width="stretch",
             hide_index=True,
         )
@@ -217,19 +221,22 @@ def _render_estoque_critico(insumos_criticos: list[dict[str, Any]]) -> None:
             icon=":material/warning:",
         )
         st.dataframe(
-            [
-                {
-                    "Situação": "🔴 CRÍTICO",
-                    "Insumo": item["nome"],
-                    "Categoria": item["categoria"],
-                    "Localização": item["localizacao"],
-                    "Saldo Atual": f"{item['saldo_atual']:.2f} {item['unidade_medida']}",
-                    "Estoque Mínimo": f"{item['estoque_minimo']:.2f} {item['unidade_medida']}",
-                    "Diferença": f"{(item['saldo_atual'] - item['estoque_minimo']):.2f}",
-                    "Custo Médio": f"R$ {item['custo_medio_atual']:.4f}",
-                }
-                for item in insumos_criticos
-            ],
+            estilizar_tabela_status(
+                [
+                    {
+                        "Situação": "CRÍTICO",
+                        "Insumo": item["nome"],
+                        "Categoria": item["categoria"],
+                        "Localização": item["localizacao"],
+                        "Saldo Atual": f"{item['saldo_atual']:.2f} {item['unidade_medida']}",
+                        "Estoque Mínimo": f"{item['estoque_minimo']:.2f} {item['unidade_medida']}",
+                        "Diferença": f"{(item['saldo_atual'] - item['estoque_minimo']):.2f}",
+                        "Custo Médio": f"R$ {item['custo_medio_atual']:.4f}",
+                    }
+                    for item in insumos_criticos
+                ],
+                ("Situação",),
+            ),
             width="stretch",
             hide_index=True,
         )
@@ -264,18 +271,21 @@ def _render_painel_contas_do_dia(
             key=lambda c: (not bool(c.get("em_atraso")), c["data_vencimento"], c["descricao"]),
         )
         st.dataframe(
-            [
-                {
-                    "Situação": _formatar_alerta_conta(c),
-                    "Descrição": c["descricao"],
-                    "Natureza": ROTULOS_NATUREZA_TITULO.get(c["natureza"], c["natureza"]),
-                    "Vencimento": formatar_data_br(c["data_vencimento"]),
-                    "Valor Original": formatar_brl(c["valor_original"]),
-                    "Total Pago": formatar_brl(c["total_pago"]),
-                    "Saldo Aberto": formatar_brl(c["saldo_aberto"]),
-                }
-                for c in ordenadas
-            ],
+            estilizar_tabela_status(
+                [
+                    {
+                        "Situação": _formatar_alerta_conta(c),
+                        "Descrição": c["descricao"],
+                        "Natureza": ROTULOS_NATUREZA_TITULO.get(c["natureza"], c["natureza"]),
+                        "Vencimento": formatar_data_br(c["data_vencimento"]),
+                        "Valor Original": formatar_brl(c["valor_original"]),
+                        "Total Pago": formatar_brl(c["total_pago"]),
+                        "Saldo Aberto": formatar_brl(c["saldo_aberto"]),
+                    }
+                    for c in ordenadas
+                ],
+                ("Situação",),
+            ),
             width="stretch",
             hide_index=True,
         )

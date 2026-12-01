@@ -9,6 +9,7 @@ from src.core.clock import agora, combinar_data_ui
 from src.domain.enums import FormaPagamento, PerfilUsuario, StatusCompra
 from src.services import cadastros_service, compras_service
 from src.ui.components import (
+    estilizar_tabela_status,
     executar_escrita_ui,
     exibir_flash_sucesso,
     formatar_brl,
@@ -19,6 +20,7 @@ from src.ui.components import (
     render_cabecalho_secao,
     render_kv_card,
     render_pill_html,
+    render_selo_selecao,
 )
 
 _CHAVE_ITENS = "compras_itens_rascunho"
@@ -69,6 +71,14 @@ def _formatar_origem_compra(compra: dict[str, Any]) -> str:
     if compra["compra_avulsa"]:
         return f"Avulsa: {compra['local_compra_avulsa']}"
     return compra.get("fornecedor_nome") or "Fornecedor cadastrado"
+
+
+def _formatar_condicao_compra(compra: dict[str, Any]) -> str:
+    if not compra["pago_a_vista"]:
+        return "A prazo"
+    forma = compra["forma_pagamento"]
+    rotulo_forma = _ROTULOS_FORMA_PAGAMENTO.get(forma, forma)
+    return f"À vista ({rotulo_forma})"
 
 
 def _render_aba_nova_compra(usuario: dict[str, Any]) -> None:
@@ -373,30 +383,29 @@ def _render_aba_historico(usuario: dict[str, Any]) -> None:
     )
 
     st.dataframe(
-        [
-            {
-                "Ocorrido em": formatar_data_hora_recife(c["ocorrido_em"]),
-                "Origem": _formatar_origem_compra(c),
-                "Documento": c["numero_documento"] or "—",
-                "Condição": (
-                    "À vista "
-                    f"({_ROTULOS_FORMA_PAGAMENTO.get(c['forma_pagamento'], c['forma_pagamento'])})"
-                    if c["pago_a_vista"]
-                    else "A prazo"
-                ),
-                "Valor Total": formatar_brl(c["valor_total"]),
-                "Status": c["status"],
-                "Financeiro": c.get("titulo_situacao") or "—",
-                "Registrado por": c["usuario_nome"],
-            }
-            for c in compras
-        ],
+        estilizar_tabela_status(
+            [
+                {
+                    "Ocorrido em": formatar_data_hora_recife(c["ocorrido_em"]),
+                    "Origem": _formatar_origem_compra(c),
+                    "Documento": c["numero_documento"] or "—",
+                    "Condição": _formatar_condicao_compra(c),
+                    "Valor Total": formatar_brl(c["valor_total"]),
+                    "Status": c["status"],
+                    "Financeiro": c.get("titulo_situacao") or "—",
+                    "Registrado por": c["usuario_nome"],
+                }
+                for c in compras
+            ],
+            ("Status", "Financeiro"),
+        ),
         width="stretch",
         hide_index=True,
     )
 
     compras_map = {str(c["id"]): c for c in compras}
-    sel_compra_id = st.selectbox(
+    c_sel, c_selo = st.columns([4, 1.25])
+    sel_compra_id = c_sel.selectbox(
         "Selecionar compra para detalhes e ações",
         options=list(compras_map.keys()),
         format_func=lambda cid: (
@@ -413,6 +422,8 @@ def _render_aba_historico(usuario: dict[str, Any]) -> None:
         if detalhe["status"] == StatusCompra.CONFIRMADA
         else ("warn" if detalhe["status"] == StatusCompra.ABERTA else "neutral")
     )
+    with c_selo:
+        render_selo_selecao(str(detalhe["status"]), var_status)
     with st.container(border=True):
         render_cabecalho_secao(
             f"Dossiê da Compra — {_formatar_origem_compra(detalhe)}",

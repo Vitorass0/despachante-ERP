@@ -9,6 +9,7 @@ import streamlit as st
 from src.domain.enums import PerfilUsuario, TipoPessoa
 from src.services import cadastros_service
 from src.ui.components import (
+    estilizar_tabela_status,
     exibir_erro_dominio,
     exibir_flash_sucesso,
     formatar_brl,
@@ -184,7 +185,11 @@ def _render_aba_clientes(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
         st.info("Nenhum cliente encontrado para o filtro informado.", icon=":material/search_off:")
 
@@ -304,7 +309,11 @@ def _render_aba_veiculos(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
         st.info("Nenhum veículo encontrado para o filtro informado.", icon=":material/search_off:")
 
@@ -446,7 +455,11 @@ def _render_aba_insumos(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
         st.caption(
             "Saldo atual e custo médio são atualizados exclusivamente por Compras, Estoque e OS."
         )
@@ -565,7 +578,11 @@ def _render_aba_fornecedores(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
         st.info(
             "Nenhum fornecedor encontrado para o filtro informado.",
@@ -677,15 +694,18 @@ def _render_kit_materiais(
         )
         if materiais_atuais:
             st.dataframe(
-                [
-                    {
-                        "Insumo": m["insumo_nome"],
-                        "Unidade": m["unidade_medida"],
-                        "Quantidade Padrão": f"{m['quantidade_padrao']:.2f}",
-                        "Status do Insumo": "Ativo" if m["insumo_ativo"] else "Inativo",
-                    }
-                    for m in materiais_atuais
-                ],
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Insumo": m["insumo_nome"],
+                            "Unidade": m["unidade_medida"],
+                            "Quantidade Padrão": f"{m['quantidade_padrao']:.2f}",
+                            "Status do Insumo": "Ativo" if m["insumo_ativo"] else "Inativo",
+                        }
+                        for m in materiais_atuais
+                    ],
+                    ("Status do Insumo",),
+                ),
                 width="stretch",
                 hide_index=True,
             )
@@ -809,7 +829,11 @@ def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
         st.info("Nenhum serviço encontrado para o filtro informado.", icon=":material/search_off:")
 

@@ -22,6 +22,7 @@ from src.ui.components import (
     ROTULOS_STATUS_VENDA,
     ROTULOS_TURNO,
     esc,
+    estilizar_tabela_status,
     executar_escrita_ui,
     exibir_flash_sucesso,
     formatar_brl,
@@ -34,6 +35,7 @@ from src.ui.components import (
     render_cabecalho_secao,
     render_kv_card,
     render_pill_html,
+    render_selo_selecao,
 )
 
 _DIAS_SEMANA = ("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
@@ -219,18 +221,21 @@ def _render_aba_agenda(usuario: dict[str, Any]) -> None:
 
         if vagas_tabela:
             st.dataframe(
-                [
-                    {
-                        "Data": formatar_data_br(v["data_atendimento"]),
-                        "Dia": _DIAS_SEMANA[v["data_atendimento"].weekday()],
-                        "Turno": ROTULOS_TURNO.get(v["turno"], v["turno"]),
-                        "Capacidade": int(v["capacidade_maxima"]),
-                        "Ocupadas": int(v["vagas_ocupadas"]),
-                        "Livres": _vagas_livres(v),
-                        "Situação": "Disponível" if _vagas_livres(v) > 0 else "Esgotada",
-                    }
-                    for v in vagas_tabela
-                ],
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Data": formatar_data_br(v["data_atendimento"]),
+                            "Dia": _DIAS_SEMANA[v["data_atendimento"].weekday()],
+                            "Turno": ROTULOS_TURNO.get(v["turno"], v["turno"]),
+                            "Capacidade": int(v["capacidade_maxima"]),
+                            "Ocupadas": int(v["vagas_ocupadas"]),
+                            "Livres": _vagas_livres(v),
+                            "Situação": "Disponível" if _vagas_livres(v) > 0 else "Esgotada",
+                        }
+                        for v in vagas_tabela
+                    ],
+                    ("Situação",),
+                ),
                 width="stretch",
                 hide_index=True,
             )
@@ -582,20 +587,25 @@ def _render_comprovante_venda(detalhe: dict[str, Any]) -> None:
         if titulos:
             st.markdown("**Títulos Financeiros Vinculados**")
             st.dataframe(
-                [
-                    {
-                        "Descrição": t["descricao"],
-                        "Tipo": t["tipo"],
-                        "Vencimento": formatar_data_br(t["data_vencimento"]),
-                        "Valor": formatar_brl(t["valor_original"]),
-                        "Pago": formatar_brl(t["total_pago"]),
-                        "Saldo": formatar_brl(t["saldo_aberto"]),
-                        "Situação": (
-                            f"{t['situacao']} (Em atraso)" if t.get("em_atraso") else t["situacao"]
-                        ),
-                    }
-                    for t in titulos
-                ],
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Descrição": t["descricao"],
+                            "Tipo": t["tipo"],
+                            "Vencimento": formatar_data_br(t["data_vencimento"]),
+                            "Valor": formatar_brl(t["valor_original"]),
+                            "Pago": formatar_brl(t["total_pago"]),
+                            "Saldo": formatar_brl(t["saldo_aberto"]),
+                            "Situação": (
+                                f"{t['situacao']} (Em atraso)"
+                                if t.get("em_atraso")
+                                else t["situacao"]
+                            ),
+                        }
+                        for t in titulos
+                    ],
+                    ("Situação",),
+                ),
                 width="stretch",
                 hide_index=True,
             )
@@ -757,27 +767,30 @@ def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
         return
 
     st.dataframe(
-        [
-            {
-                "Código": f"#{v['codigo_venda']}",
-                "Data": formatar_data_hora_recife(v["ocorrido_em"]),
-                "Status": ROTULOS_STATUS_VENDA.get(v["status_venda"], v["status_venda"]),
-                "Cliente": v["cliente_nome"],
-                "Papel": ROTULOS_PAPEL_CLIENTE.get(v["papel_cliente"], v["papel_cliente"]),
-                "Veículo": (
-                    f"{v['veiculo_marca_modelo']} ({formatar_placa(v.get('veiculo_placa'))})"
-                ),
-                "Serviço": v["servico_nome"],
-                "Agenda": _formatar_agendamento(v.get("agenda_data"), v.get("agenda_turno")),
-                "Total": formatar_brl(v["valor_total"]),
-                "OS": (
-                    ROTULOS_STATUS_OS.get(v["os_status_atual"], v["os_status_atual"])
-                    if v.get("os_status_atual")
-                    else "—"
-                ),
-            }
-            for v in vendas
-        ],
+        estilizar_tabela_status(
+            [
+                {
+                    "Código": f"#{v['codigo_venda']}",
+                    "Data": formatar_data_hora_recife(v["ocorrido_em"]),
+                    "Status": ROTULOS_STATUS_VENDA.get(v["status_venda"], v["status_venda"]),
+                    "Cliente": v["cliente_nome"],
+                    "Papel": ROTULOS_PAPEL_CLIENTE.get(v["papel_cliente"], v["papel_cliente"]),
+                    "Veículo": (
+                        f"{v['veiculo_marca_modelo']} ({formatar_placa(v.get('veiculo_placa'))})"
+                    ),
+                    "Serviço": v["servico_nome"],
+                    "Agenda": _formatar_agendamento(v.get("agenda_data"), v.get("agenda_turno")),
+                    "Total": formatar_brl(v["valor_total"]),
+                    "OS": (
+                        ROTULOS_STATUS_OS.get(v["os_status_atual"], v["os_status_atual"])
+                        if v.get("os_status_atual")
+                        else "—"
+                    ),
+                }
+                for v in vendas
+            ],
+            ("Status", "OS"),
+        ),
         width="stretch",
         hide_index=True,
     )
@@ -785,7 +798,8 @@ def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
     vendas_map = {str(v["id"]): v for v in vendas}
     _sincronizar_selecao("vendas_selecionada_id", list(vendas_map.keys()))
 
-    sel_venda_id = st.selectbox(
+    c_sel, c_selo = st.columns([4, 1.25])
+    sel_venda_id = c_sel.selectbox(
         "Selecionar orçamento / contrato",
         options=list(vendas_map.keys()),
         format_func=lambda vid: _formatar_opcao_venda(vendas_map[vid]),
@@ -793,6 +807,14 @@ def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
     )
 
     detalhe = _carregar_venda_detalhe(sel_venda_id)
+    st_venda = detalhe["status_venda"]
+    var_venda = (
+        "ok"
+        if st_venda == StatusVenda.CONTRATADO
+        else ("warn" if st_venda == StatusVenda.ORCAMENTO else "neutral")
+    )
+    with c_selo:
+        render_selo_selecao(ROTULOS_STATUS_VENDA.get(st_venda, st_venda), var_venda)
     _render_comprovante_venda(detalhe)
     _render_acoes_venda(detalhe, sel_venda_id, usuario, hoje_recife)
 

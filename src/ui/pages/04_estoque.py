@@ -9,6 +9,7 @@ from src.core.clock import agora, combinar_data_ui
 from src.domain.enums import PerfilUsuario, TipoMovimentacaoEstoque
 from src.services import estoque_service
 from src.ui.components import (
+    estilizar_tabela_status,
     executar_escrita_ui,
     exibir_flash_sucesso,
     formatar_brl,
@@ -88,20 +89,23 @@ def _render_alerta_e_posicao() -> list[dict[str, Any]]:
 
         if exibidos:
             st.dataframe(
-                [
-                    {
-                        "Situação": "🔴 CRÍTICO" if item["estoque_critico"] else "🟢 Normal",
-                        "Insumo": item["nome"],
-                        "Categoria": item["categoria"],
-                        "Localização": item["localizacao"],
-                        "Unidade": item["unidade_medida"],
-                        "Saldo Atual": f"{item['saldo_atual']:.2f}",
-                        "Estoque Mínimo": f"{item['estoque_minimo']:.2f}",
-                        "Custo Médio": f"R$ {item['custo_medio_atual']:.4f}",
-                        "Valor em Estoque": formatar_brl(item["valor_estoque"]),
-                    }
-                    for item in exibidos
-                ],
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Situação": "CRÍTICO" if item["estoque_critico"] else "Normal",
+                            "Insumo": item["nome"],
+                            "Categoria": item["categoria"],
+                            "Localização": item["localizacao"],
+                            "Unidade": item["unidade_medida"],
+                            "Saldo Atual": f"{item['saldo_atual']:.2f}",
+                            "Estoque Mínimo": f"{item['estoque_minimo']:.2f}",
+                            "Custo Médio": f"R$ {item['custo_medio_atual']:.4f}",
+                            "Valor em Estoque": formatar_brl(item["valor_estoque"]),
+                        }
+                        for item in exibidos
+                    ],
+                    ("Situação",),
+                ),
                 width="stretch",
                 hide_index=True,
             )

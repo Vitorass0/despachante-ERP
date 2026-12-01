@@ -7,6 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+import pandas as pd
 import streamlit as st
 
 from src.core.clock import garantir_aware_recife
@@ -115,6 +116,13 @@ _CORES_BADGE_TITULO: dict[str, str] = {
     "ATRASADO": "red",
 }
 
+_CSS_CELULA_VERMELHO = "background-color: #FEE2E2; color: #991B1B; font-weight: 600;"
+_CSS_CELULA_LARANJA = "background-color: #FFEDD5; color: #9A3412; font-weight: 600;"
+_CSS_CELULA_AMARELO = "background-color: #FEF3C7; color: #92400E; font-weight: 600;"
+_CSS_CELULA_VERDE = "background-color: #DCFCE7; color: #166534; font-weight: 600;"
+_CSS_CELULA_AZUL = "background-color: #DBEAFE; color: #1E40AF; font-weight: 600;"
+_CSS_CELULA_CINZA = "background-color: #F1F5F9; color: #475569; font-weight: 500;"
+
 
 def render_pagina_em_construcao(titulo: str, resumo: str) -> None:
     """Renderiza página inicial de módulo enquanto a funcionalidade ainda está em construção."""
@@ -217,12 +225,104 @@ def formatar_badge_status_titulo(
     )
 
     if status_visual == "ATRASADO":
-        return "🔴 ATRASADO (Parcial)" if tem_parcial else "🔴 ATRASADO"
+        return "ATRASADO (Parcial)" if tem_parcial else "ATRASADO"
     if status_visual == SituacaoTitulo.PAGO:
-        return "🟢 PAGO"
+        return "PAGO"
     if status_visual == SituacaoTitulo.CANCELADO:
-        return "⚪ CANCELADO"
-    return "🟡 ABERTO (Parcial)" if tem_parcial else "🟡 ABERTO"
+        return "CANCELADO"
+    return "ABERTO (Parcial)" if tem_parcial else "ABERTO"
+
+
+def variante_status_titulo(situacao: str, *, em_atraso: bool = False) -> str:
+    """Mapeia a situação do título para variante visual semântica (err, warn, ok, neutral)."""
+    status_visual = resolver_status_visual_titulo(situacao, em_atraso=em_atraso)
+    if status_visual == "ATRASADO":
+        return "err"
+    if status_visual == SituacaoTitulo.PAGO:
+        return "ok"
+    if status_visual == SituacaoTitulo.CANCELADO:
+        return "neutral"
+    return "warn"
+
+
+def estilo_celula_status(valor: Any) -> str:
+    """Retorna destaque CSS semântico de fundo e texto para células de status em tabelas."""
+    texto = str(valor or "").strip()
+    if not texto or texto == "—":
+        return ""
+    upper = texto.upper()
+
+    if (
+        "ATRASADO" in upper
+        or "EM ATRASO" in upper
+        or "CRÍTICO" in upper
+        or "CRITICO" in upper
+        or "PENDÊNCIA" in upper
+        or "PENDENCIA" in upper
+        or upper in {"ESGOTADA", "DESPESA"}
+    ):
+        return _CSS_CELULA_VERMELHO
+    if "VENCE HOJE" in upper:
+        return _CSS_CELULA_LARANJA
+    if (
+        "ABERTO" in upper
+        or "ABERTA" in upper
+        or "VENCE EM BREVE" in upper
+        or "ORÇAMENTO" in upper
+        or "ORCAMENTO" in upper
+        or "AGUARDANDO" in upper
+        or "EM VISTORIA" in upper
+        or upper == "NÃO"
+    ):
+        return _CSS_CELULA_AMARELO
+    if "PROTOCOLADO" in upper:
+        return _CSS_CELULA_AZUL
+    if "CANCELAD" in upper or "INATIVO" in upper:
+        return _CSS_CELULA_CINZA
+    if (
+        upper
+        in {
+            "PAGO",
+            "NORMAL",
+            "CONCLUÍDO",
+            "CONCLUIDO",
+            "CONTRATADO",
+            "CONFIRMADA",
+            "ATIVO",
+            "DISPONÍVEL",
+            "DISPONIVEL",
+            "RECEITA",
+            "SIM",
+        }
+        or "NO PRAZO" in upper
+    ):
+        return _CSS_CELULA_VERDE
+    return ""
+
+
+def estilizar_tabela_status(
+    linhas: list[dict[str, Any]],
+    colunas_status: tuple[str, ...],
+) -> Any:
+    """Aplica destaque cromático semântico nas colunas de status de um conjunto de linhas."""
+    df = pd.DataFrame(linhas)
+    if df.empty:
+        return df
+    presentes = [col for col in colunas_status if col in df.columns]
+    if not presentes:
+        return df
+    limite_atual = int(pd.options.styler.render.max_elements)
+    if df.size > limite_atual:
+        return df
+    return df.style.map(estilo_celula_status, subset=presentes)
+
+
+def render_selo_selecao(rotulo: str, variante: str = "neutral") -> None:
+    """Renderiza destaque semântico alinhado ao lado de um seletor st.selectbox."""
+    st.markdown(
+        f'<div class="erp-sel-selo erp-sel-{esc(variante)}">{esc(rotulo)}</div>',
+        unsafe_allow_html=True,
+    )
 
 
 def render_badge_status_titulo(

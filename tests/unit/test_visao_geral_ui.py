@@ -354,7 +354,7 @@ def test_visao_geral_exibe_os_ativas_sla_estoque_critico_e_contas_do_dia(monkeyp
 
     # Contas do dia e atrasadas (inclui sinal parcial atrasado, omite vencimento distante)
     assert "Honorários - Venda #201" in dfs_texto
-    assert "🔴 ATRASADO (Parcial)" in dfs_texto
+    assert "ATRASADO (Parcial)" in dfs_texto
     assert "DUA - Venda #202" in dfs_texto
     assert "Compra Papelaria Hoje" in dfs_texto
     assert "Internet futuro" not in dfs_texto
@@ -444,4 +444,4 @@ def test_visao_geral_destaca_sla_vencendo_em_breve_sem_inflar_sla_critico(monkey
     assert metricas["SLA Crítico (Atrasado / Hoje)"] == "0"
     dfs_texto = "\n".join(df.value.to_string() for df in at.dataframe)
     assert "Carla Vence Em Breve" in dfs_texto
-    assert "🟡 VENCE EM BREVE" in dfs_texto
+    assert "VENCE EM BREVE" in dfs_texto

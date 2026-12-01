@@ -1,0 +1,4 @@
+{
+  "installOn": ["requirements.txt", "pyproject.toml"],
+  "restartOn": ["src/ui/components.py", "src/ui/styles.py", ".streamlit/config.toml"]
+}

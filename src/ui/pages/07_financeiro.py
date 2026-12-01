@@ -22,6 +22,7 @@ from src.ui.components import (
     ROTULOS_ORIGEM_TITULO,
     ROTULOS_SITUACAO_TITULO,
     ROTULOS_TIPO_TITULO,
+    estilizar_tabela_status,
     executar_escrita_ui,
     exibir_erro_dominio,
     exibir_flash_sucesso,
@@ -35,6 +36,8 @@ from src.ui.components import (
     render_cabecalho_pagina,
     render_cabecalho_secao,
     render_pill_html,
+    render_selo_selecao,
+    variante_status_titulo,
 )
 
 _NATUREZAS_RECEBER: tuple[NaturezaTitulo, ...] = (
@@ -110,7 +113,7 @@ def _formatar_opcao_titulo(titulo: dict[str, Any]) -> str:
     )
     venc = formatar_data_br(titulo.get("data_vencimento"))
     saldo = formatar_brl(titulo.get("saldo_aberto"))
-    return f"{badge} | {titulo['descricao']} — Venc.: {venc} — Saldo: {saldo}"
+    return f"[{badge}] {titulo['descricao']} — Venc.: {venc} — Saldo: {saldo}"
 
 
 def _render_detalhe_e_baixa_titulo(
@@ -343,24 +346,27 @@ def _render_aba_titulos(
         return
 
     st.dataframe(
-        [
-            {
-                "Situação": formatar_badge_status_titulo(
-                    t["situacao"],
-                    em_atraso=bool(t.get("em_atraso")),
-                    total_pago=t.get("total_pago"),
-                ),
-                "Descrição": t["descricao"],
-                "Natureza": ROTULOS_NATUREZA_TITULO.get(t["natureza"], t["natureza"]),
-                "Origem": ROTULOS_ORIGEM_TITULO.get(t["origem_tipo"], t["origem_tipo"]),
-                "Vencimento": formatar_data_br(t["data_vencimento"]),
-                "Valor Original": formatar_brl(t["valor_original"]),
-                "Total Pago": formatar_brl(t["total_pago"]),
-                "Saldo Aberto": formatar_brl(t["saldo_aberto"]),
-                "Lançado em": formatar_data_hora_recife(t["ocorrido_em"]),
-            }
-            for t in titulos
-        ],
+        estilizar_tabela_status(
+            [
+                {
+                    "Situação": formatar_badge_status_titulo(
+                        t["situacao"],
+                        em_atraso=bool(t.get("em_atraso")),
+                        total_pago=t.get("total_pago"),
+                    ),
+                    "Descrição": t["descricao"],
+                    "Natureza": ROTULOS_NATUREZA_TITULO.get(t["natureza"], t["natureza"]),
+                    "Origem": ROTULOS_ORIGEM_TITULO.get(t["origem_tipo"], t["origem_tipo"]),
+                    "Vencimento": formatar_data_br(t["data_vencimento"]),
+                    "Valor Original": formatar_brl(t["valor_original"]),
+                    "Total Pago": formatar_brl(t["total_pago"]),
+                    "Saldo Aberto": formatar_brl(t["saldo_aberto"]),
+                    "Lançado em": formatar_data_hora_recife(t["ocorrido_em"]),
+                }
+                for t in titulos
+            ],
+            ("Situação",),
+        ),
         width="stretch",
         hide_index=True,
     )
@@ -369,12 +375,25 @@ def _render_aba_titulos(
     chave_sel = f"fin_{tab_key}_titulo_selecionado"
     _sincronizar_selecao(chave_sel, list(titulos_map.keys()))
 
-    sel_id = st.selectbox(
+    c_sel, c_selo = st.columns([4, 1.25])
+    sel_id = c_sel.selectbox(
         "Selecionar título para detalhes e baixa",
         options=list(titulos_map.keys()),
         format_func=lambda tid: _formatar_opcao_titulo(titulos_map[tid]),
         key=chave_sel,
     )
+    titulo_sel_row = titulos_map[sel_id]
+    selo_txt = formatar_badge_status_titulo(
+        titulo_sel_row["situacao"],
+        em_atraso=bool(titulo_sel_row.get("em_atraso")),
+        total_pago=titulo_sel_row.get("total_pago"),
+    )
+    selo_var = variante_status_titulo(
+        titulo_sel_row["situacao"],
+        em_atraso=bool(titulo_sel_row.get("em_atraso")),
+    )
+    with c_selo:
+        render_selo_selecao(selo_txt, selo_var)
 
     try:
         detalhe = _carregar_titulo_detalhe(sel_id)
@@ -533,23 +552,26 @@ def _render_aba_fluxo_caixa() -> None:
             return
 
         st.dataframe(
-            [
-                {
-                    "Data/Hora (Recife)": formatar_data_hora_recife(b["ocorrido_em"]),
-                    "Seq": b["seq"],
-                    "Tipo": ROTULOS_TIPO_TITULO.get(b["tipo"], b["tipo"]),
-                    "Natureza": ROTULOS_NATUREZA_TITULO.get(b["natureza"], b["natureza"]),
-                    "Título": b["titulo_descricao"],
-                    "Origem": ROTULOS_ORIGEM_TITULO.get(b["origem_tipo"], b["origem_tipo"]),
-                    "Forma de Pagamento": ROTULOS_FORMA_PAGAMENTO.get(
-                        b["forma_pagamento"], b["forma_pagamento"]
-                    ),
-                    "Valor": formatar_brl(b["valor_pago"]),
-                    "Observação": b.get("observacao") or "—",
-                    "Responsável": b["usuario_nome"],
-                }
-                for b in extrato
-            ],
+            estilizar_tabela_status(
+                [
+                    {
+                        "Data/Hora (Recife)": formatar_data_hora_recife(b["ocorrido_em"]),
+                        "Seq": b["seq"],
+                        "Tipo": ROTULOS_TIPO_TITULO.get(b["tipo"], b["tipo"]),
+                        "Natureza": ROTULOS_NATUREZA_TITULO.get(b["natureza"], b["natureza"]),
+                        "Título": b["titulo_descricao"],
+                        "Origem": ROTULOS_ORIGEM_TITULO.get(b["origem_tipo"], b["origem_tipo"]),
+                        "Forma de Pagamento": ROTULOS_FORMA_PAGAMENTO.get(
+                            b["forma_pagamento"], b["forma_pagamento"]
+                        ),
+                        "Valor": formatar_brl(b["valor_pago"]),
+                        "Observação": b.get("observacao") or "—",
+                        "Responsável": b["usuario_nome"],
+                    }
+                    for b in extrato
+                ],
+                ("Tipo",),
+            ),
             width="stretch",
             hide_index=True,
         )

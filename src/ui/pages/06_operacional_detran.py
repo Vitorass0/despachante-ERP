@@ -20,6 +20,7 @@ from src.ui.components import (
     ROTULOS_PAPEL_CLIENTE,
     ROTULOS_STATUS_OS,
     ROTULOS_TURNO,
+    estilizar_tabela_status,
     executar_escrita_ui,
     exibir_erro_dominio,
     exibir_flash_sucesso,
@@ -32,6 +33,7 @@ from src.ui.components import (
     render_cabecalho_pagina,
     render_cabecalho_secao,
     render_kv_card,
+    render_selo_selecao,
     render_stepper_os,
 )
 
@@ -65,10 +67,10 @@ def _rotulo_status(status: str) -> str:
 def _formatar_prazo_sla(os_row: dict[str, Any]) -> str:
     data_str = formatar_data_br(os_row.get("data_prazo_sla"))
     if os_row.get("sla_atrasado"):
-        return f"🔴 {data_str} (ATRASADO)"
+        return f"{data_str} (ATRASADO)"
     if os_row.get("status_atual") in ESTADOS_TERMINAIS_OS:
         return data_str
-    return f"🟢 {data_str}"
+    return f"{data_str} (No prazo)"
 
 
 def _render_metricas(ordens: list[dict[str, Any]]) -> None:
@@ -154,23 +156,26 @@ def _render_tabela_ordens(ordens: list[dict[str, Any]]) -> None:
         )
 
     st.dataframe(
-        [
-            {
-                "Venda": f"#{o['codigo_venda']}",
-                "Cliente": o["cliente_nome"],
-                "Veículo / Placa": (
-                    f"{o['veiculo_marca_modelo']} ({formatar_placa(o.get('veiculo_placa'))})"
-                ),
-                "Serviço": o["servico_nome"],
-                "Status Atual": _rotulo_status(o["status_atual"]),
-                "Protocolo Detran": o.get("numero_protocolo_detran") or "—",
-                "DUA Repassada": "Sim" if o["dua_repassada"] else "Não",
-                "Insumos Baixados": "Sim" if o["insumos_baixados"] else "Não",
-                "Prazo SLA": _formatar_prazo_sla(o),
-                "Responsável": o["responsavel_nome"],
-            }
-            for o in ordens
-        ],
+        estilizar_tabela_status(
+            [
+                {
+                    "Venda": f"#{o['codigo_venda']}",
+                    "Cliente": o["cliente_nome"],
+                    "Veículo / Placa": (
+                        f"{o['veiculo_marca_modelo']} ({formatar_placa(o.get('veiculo_placa'))})"
+                    ),
+                    "Serviço": o["servico_nome"],
+                    "Status Atual": _rotulo_status(o["status_atual"]),
+                    "Protocolo Detran": o.get("numero_protocolo_detran") or "—",
+                    "DUA Repassada": "Sim" if o["dua_repassada"] else "Não",
+                    "Insumos Baixados": "Sim" if o["insumos_baixados"] else "Não",
+                    "Prazo SLA": _formatar_prazo_sla(o),
+                    "Responsável": o["responsavel_nome"],
+                }
+                for o in ordens
+            ],
+            ("Status Atual", "DUA Repassada", "Prazo SLA"),
+        ),
         width="stretch",
         hide_index=True,
     )
@@ -274,15 +279,18 @@ def _render_resumo_os(detalhe: dict[str, Any]) -> None:
         materiais_kit = detalhe.get("materiais_kit") or []
         if materiais_kit:
             st.dataframe(
-                [
-                    {
-                        "Insumo": item["insumo_nome"],
-                        "Quantidade": f"{item['quantidade_padrao']:.2f}",
-                        "Unidade": item["unidade_medida"],
-                        "Situação": "Ativo" if item.get("insumo_ativo", True) else "Inativo",
-                    }
-                    for item in materiais_kit
-                ],
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Insumo": item["insumo_nome"],
+                            "Quantidade": f"{item['quantidade_padrao']:.2f}",
+                            "Unidade": item["unidade_medida"],
+                            "Situação": "Ativo" if item.get("insumo_ativo", True) else "Inativo",
+                        }
+                        for item in materiais_kit
+                    ],
+                    ("Situação",),
+                ),
                 width="stretch",
                 hide_index=True,
             )
@@ -546,7 +554,8 @@ def main() -> None:
     if st.session_state.get("op_os_selecionada") not in ordens_map:
         st.session_state["op_os_selecionada"] = next(iter(ordens_map))
 
-    sel_os_id = st.selectbox(
+    c_sel, c_selo = st.columns([4, 1.35])
+    sel_os_id = c_sel.selectbox(
         "Selecionar Ordem de Serviço para detalhes e ações",
         options=list(ordens_map.keys()),
         format_func=lambda oid: (
@@ -558,6 +567,23 @@ def main() -> None:
         ),
         key="op_os_selecionada",
     )
+    os_sel_row = ordens_map[sel_os_id]
+    var_os_sel = (
+        "ok"
+        if os_sel_row["status_atual"] == StatusOrdemServico.CONCLUIDO
+        else (
+            "err"
+            if os_sel_row["status_atual"] == StatusOrdemServico.PENDENCIA_DETRAN
+            or os_sel_row.get("sla_atrasado")
+            else (
+                "neutral"
+                if os_sel_row["status_atual"] == StatusOrdemServico.CANCELADO
+                else "brand"
+            )
+        )
+    )
+    with c_selo:
+        render_selo_selecao(_rotulo_status(os_sel_row["status_atual"]), var_os_sel)
 
     try:
         detalhe = _carregar_detalhe_os(sel_os_id)
