@@ -322,6 +322,7 @@ def _render_aba_titulos(
         len(titulos),
         delta=f"{qtd_atrasados} em atraso" if qtd_atrasados else None,
         delta_color="inverse" if qtd_atrasados else "off",
+        delta_arrow="off",
     )
     m2.metric("Valor Original", formatar_brl(total_original))
     m3.metric("Total Pago", formatar_brl(total_pago))
@@ -439,12 +440,14 @@ def _render_aba_fluxo_caixa() -> None:
             formatar_brl(resumo["total_a_receber"]),
             delta=f"{resumo['qtd_titulos_abertos_receber']} título(s)",
             delta_color="off",
+            delta_arrow="off",
         )
         k3.metric(
             "Total a Pagar (Aberto)",
             formatar_brl(resumo["total_a_pagar"]),
             delta=f"{resumo['qtd_titulos_abertos_pagar']} título(s)",
             delta_color="off",
+            delta_arrow="off",
         )
         k4.metric("Saldo Projetado", formatar_brl(resumo["saldo_projetado"]))
 

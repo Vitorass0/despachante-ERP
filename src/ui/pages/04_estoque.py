@@ -59,6 +59,7 @@ def _render_alerta_e_posicao() -> list[dict[str, Any]]:
         len(criticos),
         delta="Reposição necessária" if criticos else "Abastecido",
         delta_color="inverse" if criticos else "off",
+        delta_arrow="off",
     )
     m3.metric("Valor Total em Estoque", formatar_brl(valor_total_estoque))
 

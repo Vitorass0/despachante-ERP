@@ -90,24 +90,28 @@ def _render_metricas(ordens: list[dict[str, Any]]) -> None:
         total_exibido,
         delta=f"{total_ativas} ativa(s)",
         delta_color="off",
+        delta_arrow="off",
     )
     m2.metric(
         "SLA Atrasado",
         total_sla_atrasado,
         delta="Prioridade máxima" if total_sla_atrasado else "Em dia",
         delta_color="inverse" if total_sla_atrasado else "off",
+        delta_arrow="off",
     )
     m3.metric(
         "Em Pendência Detran",
         total_pendencia,
         delta="Exige tratativa" if total_pendencia else "Sem exigências",
         delta_color="inverse" if total_pendencia else "off",
+        delta_arrow="off",
     )
     m4.metric(
         "Aguardando Repasse DUA",
         total_aguardando_dua,
         delta="Guia pendente" if total_aguardando_dua else "Quitadas",
         delta_color="off",
+        delta_arrow="off",
     )
 
 

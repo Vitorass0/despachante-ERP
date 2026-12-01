@@ -200,6 +200,7 @@ def _render_aba_agenda(usuario: dict[str, Any]) -> None:
         livres_total,
         delta="Disponível" if livres_total > 0 else "Lotada",
         delta_color="normal" if livres_total > 0 else "inverse",
+        delta_arrow="off",
     )
 
     _render_grade_semanal_agenda(inicio_semana, vagas_semana)

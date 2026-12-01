@@ -77,6 +77,7 @@ h1 {
   border: 1px solid var(--erp-border);
   border-radius: var(--erp-radius-md);
   padding: 0.9rem 1.05rem;
+  min-height: 6.5rem;
   box-shadow: var(--erp-shadow-xs);
   transition: border-color 0.15s ease;
 }
@@ -88,7 +89,13 @@ h1 {
 [data-testid="stVerticalBlockBorderWrapper"] [data-testid="stMetric"] {
   background: var(--erp-canvas);
   box-shadow: none;
+  min-height: 5.8rem;
   padding: 0.75rem 0.9rem;
+}
+
+[data-testid="stColumn"] > div
+  > [data-testid="stElementContainer"]:first-child [data-testid="stCheckbox"] {
+  padding-top: 1.65rem;
 }
 
 [data-testid="stMetricLabel"] p {

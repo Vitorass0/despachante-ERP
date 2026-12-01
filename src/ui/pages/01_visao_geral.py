@@ -114,6 +114,7 @@ def _render_os_por_status(os_ativas: list[dict[str, Any]], hoje_recife: date) ->
                 contagens[status.value],
                 delta=f"{atraso_st} atrasada(s)" if atraso_st else "Em dia",
                 delta_color="inverse" if atraso_st else "off",
+                delta_arrow="off",
             )
 
         max_ativas = max(max(contagens.values(), default=1), 1)
@@ -376,6 +377,9 @@ def main() -> None:
     k1.metric(
         "OS Ativas",
         len(os_ativas),
+        delta="Esteira Detran-PE",
+        delta_color="off",
+        delta_arrow="off",
         help="Ordens de Serviço em andamento (exclui Concluídas e Canceladas).",
     )
     k2.metric(
@@ -383,6 +387,7 @@ def main() -> None:
         qtd_sla_atrasadas_ou_hoje,
         delta="Ação imediata" if qtd_sla_atrasadas_ou_hoje else "Em dia",
         delta_color="inverse" if qtd_sla_atrasadas_ou_hoje else "off",
+        delta_arrow="off",
         help="OS ativas cujo prazo SLA venceu ou vence na data de hoje.",
     )
     k3.metric(
@@ -390,6 +395,7 @@ def main() -> None:
         len(insumos_criticos),
         delta="Repor" if insumos_criticos else "Abastecido",
         delta_color="inverse" if insumos_criticos else "off",
+        delta_arrow="off",
         help="Insumos ativos com saldo atual menor ou igual ao estoque mínimo.",
     )
     k4.metric(
@@ -397,6 +403,7 @@ def main() -> None:
         formatar_brl(soma_receber_alerta),
         delta=f"{len(contas_receber_alerta)} título(s)",
         delta_color="off",
+        delta_arrow="off",
         help="Soma do saldo em aberto de receitas vencidas ou vencendo hoje.",
     )
     k5.metric(
@@ -404,6 +411,7 @@ def main() -> None:
         formatar_brl(soma_pagar_alerta),
         delta=f"{len(contas_pagar_alerta)} título(s)",
         delta_color="off",
+        delta_arrow="off",
         help="Soma do saldo em aberto de despesas vencidas ou vencendo hoje.",
     )
 
