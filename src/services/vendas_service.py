@@ -420,17 +420,19 @@ def cancelar_venda_ou_os(
                 )
 
             os_row = buscar_os_por_venda_id(uow_conn, venda_uuid, for_update=True)
-            validar_monotonicidade_os(uow_conn, os_row, ocorrido_recife)
-            os_nao_concluida = os_row["status_atual"] != StatusOrdemServico.CONCLUIDO
-            if os_nao_concluida:
-                servico = buscar_servico_por_id(uow_conn, venda["servico_id"], for_update=False)
-                ja_passou_vistoria = verificar_passagem_vistoria_db(uow_conn, os_row["id"])
-                validar_transicao(
-                    os_row["status_atual"],
-                    StatusOrdemServico.CANCELADO,
-                    bool(servico["exige_vistoria"]),
-                    ja_passou_vistoria,
+            if os_row["status_atual"] == StatusOrdemServico.CONCLUIDO:
+                raise RegraNegocioError(
+                    "Não é possível cancelar uma venda cuja Ordem de Serviço já foi concluída."
                 )
+            validar_monotonicidade_os(uow_conn, os_row, ocorrido_recife)
+            servico = buscar_servico_por_id(uow_conn, venda["servico_id"], for_update=False)
+            ja_passou_vistoria = verificar_passagem_vistoria_db(uow_conn, os_row["id"])
+            validar_transicao(
+                os_row["status_atual"],
+                StatusOrdemServico.CANCELADO,
+                bool(servico["exige_vistoria"]),
+                ja_passou_vistoria,
+            )
 
             vaga: dict[str, Any] | None = None
             if venda["agenda_vaga_id"] is not None:
@@ -463,28 +465,27 @@ def cancelar_venda_ou_os(
                 cancelado_por=ator["id"],
             )
 
-            if os_nao_concluida:
-                atualizar_status_os_db(
-                    uow_conn,
-                    os_row["id"],
-                    status_atual=StatusOrdemServico.CANCELADO.value,
-                    motivo_pendencia=None,
-                    numero_protocolo_detran=os_row["numero_protocolo_detran"],
-                    data_conclusao=os_row["data_conclusao"],
-                    insumos_baixados=bool(os_row["insumos_baixados"]),
-                )
-                inserir_historico_os_db(
-                    uow_conn,
-                    ordem_servico_id=os_row["id"],
-                    status_anterior=os_row["status_atual"],
-                    status_novo=StatusOrdemServico.CANCELADO.value,
-                    motivo_pendencia=None,
-                    observacao=(
-                        f"Cancelamento da venda #{venda['codigo_venda']}: {motivo_enum.value}"
-                    ),
-                    usuario_id=ator["id"],
-                    ocorrido_em=ocorrido_recife,
-                )
+            atualizar_status_os_db(
+                uow_conn,
+                os_row["id"],
+                status_atual=StatusOrdemServico.CANCELADO.value,
+                motivo_pendencia=None,
+                numero_protocolo_detran=os_row["numero_protocolo_detran"],
+                data_conclusao=os_row["data_conclusao"],
+                insumos_baixados=bool(os_row["insumos_baixados"]),
+            )
+            inserir_historico_os_db(
+                uow_conn,
+                ordem_servico_id=os_row["id"],
+                status_anterior=os_row["status_atual"],
+                status_novo=StatusOrdemServico.CANCELADO.value,
+                motivo_pendencia=None,
+                observacao=(
+                    f"Cancelamento da venda #{venda['codigo_venda']}: {motivo_enum.value}"
+                ),
+                usuario_id=ator["id"],
+                ocorrido_em=ocorrido_recife,
+            )
 
             if (
                 vaga is not None

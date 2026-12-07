@@ -66,7 +66,7 @@ from src.services.estoque_service import (
     validar_ocorrido_em_ator,
     validar_ocorrido_em_tipo,
 )
-from src.services.financeiro_service import criar_titulo, registrar_baixa
+from src.services.financeiro_service import criar_titulo, listar_titulos, registrar_baixa
 
 
 def _normalizar_motivo_pendencia(motivo: str | MotivoPendenciaOS | None) -> str | None:
@@ -287,6 +287,23 @@ def avancar_status_os(
                     "Não é possível protocolar no Detran-PE antes de registrar "
                     "o repasse da guia DUA."
                 )
+            if os_row["dua_repassada"]:
+                titulos_dua = [
+                    t
+                    for t in listar_titulos(
+                        natureza=NaturezaTitulo.REPASSE_DUA_SAIDA,
+                        origem_tipo=OrigemTitulo.ORDEM_SERVICO,
+                        origem_id=os_uuid,
+                        conn=uow_conn,
+                    )
+                    if t["cancelado_em"] is None
+                ]
+                for titulo_dua in titulos_dua:
+                    if ocorrido_recife < garantir_aware_recife(titulo_dua["ocorrido_em"]):
+                        raise RetroatividadeInvalidaError(
+                            "A data/hora do protocolo no Detran-PE não pode ser anterior "
+                            "ao registro do repasse da guia DUA."
+                        )
 
         data_conclusao_nova = (
             ocorrido_recife

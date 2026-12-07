@@ -915,3 +915,56 @@ class TestEstoqueConsumoAjusteERegras:
                 conn=db_conn,
             )
         assert obter_compra(compra_inativado_id, conn=db_conn)["status"] == StatusCompra.ABERTA
+
+    def test_consumo_interno_bloqueado_em_insumo_inativo_mas_ajuste_admin_permitido(
+        self, db_conn
+    ):
+        t0 = datetime(2026, 11, 20, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t1 = datetime(2026, 11, 21, 10, 0, 0, tzinfo=TZ_RECIFE)
+        t2 = datetime(2026, 11, 22, 11, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: t2)
+
+        admin = _inserir_usuario(db_conn, perfil="ADMIN")
+        operador = _inserir_usuario(db_conn, perfil="OPERADOR")
+        insumo = _criar_insumo_teste(db_conn, admin["id"], nome="Insumo Desativado Saldo")
+
+        registrar_e_confirmar_compra(
+            compra_avulsa=True,
+            local_compra_avulsa="Kalunga",
+            data_vencimento=date(2026, 12, 1),
+            itens=[
+                {
+                    "insumo_id": insumo["id"],
+                    "quantidade": Decimal("5.00"),
+                    "custo_unitario": Decimal("10.0000"),
+                }
+            ],
+            usuario_id=admin["id"],
+            ocorrido_em=t0,
+            conn=db_conn,
+        )
+
+        alterar_status_insumo(insumo["id"], False, usuario_id=admin["id"], conn=db_conn)
+
+        with pytest.raises(RegraNegocioError, match="inativo.*consumo interno"):
+            registrar_consumo_interno(
+                insumo_id=insumo["id"],
+                quantidade=Decimal("1.00"),
+                usuario_id=operador["id"],
+                ocorrido_em=t1,
+                motivo="Tentativa em inativo",
+                conn=db_conn,
+            )
+        assert obter_insumo(insumo["id"], conn=db_conn)["saldo_atual"] == Decimal("5.00")
+
+        # ADMIN continua podendo zerar saldo residual via ajuste de inventário
+        registrar_ajuste_inventario(
+            insumo_id=insumo["id"],
+            tipo_ajuste=TipoMovimentacaoEstoque.AJUSTE_SAIDA,
+            quantidade=Decimal("5.00"),
+            motivo="Baixa de saldo residual após inativação",
+            usuario_id=admin["id"],
+            ocorrido_em=t2,
+            conn=db_conn,
+        )
+        assert obter_insumo(insumo["id"], conn=db_conn)["saldo_atual"] == Decimal("0.00")

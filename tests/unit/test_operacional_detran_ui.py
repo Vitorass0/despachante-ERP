@@ -560,3 +560,37 @@ def test_pagina_operacional_os_terminal_oculta_formularios_acao(monkeypatch):
     assert "Registrar Repasse DUA" not in labels_botoes
     assert "Avançar Etapa" not in labels_botoes
     assert any("encerrada" in i.value.lower() for i in at.info)
+
+
+def test_pagina_operacional_os_sem_taxas_detran_nao_infla_aguardando_repasse_dua(monkeypatch):
+    cenario = _criar_cenario_operacional()
+    os_sem_taxa = {
+        **cenario["os_1"],
+        "id": uuid4(),
+        "venda_id": uuid4(),
+        "codigo_venda": 103,
+        "valor_taxas_detran": Decimal("0.00"),
+        "valor_total": Decimal("300.00"),
+        "dua_repassada": False,
+    }
+    detalhes = {
+        **cenario["detalhes"],
+        str(os_sem_taxa["id"]): {
+            **cenario["detalhes"][str(cenario["os_1"]["id"])],
+            **os_sem_taxa,
+        },
+    }
+    _mock_servicos_operacional(
+        monkeypatch,
+        ordens_custom=[cenario["os_1"], os_sem_taxa],
+        detalhes_custom=detalhes,
+    )
+
+    at = AppTest.from_file(str(PAGE_OPERACIONAL))
+    at.session_state["usuario_autenticado"] = _usuario_teste("OPERADOR")
+    at.run(timeout=30)
+
+    assert not at.exception
+    metricas = {m.label: m.value for m in at.metric}
+    assert metricas["OS Exibidas"] == "2"
+    assert metricas["Aguardando Repasse DUA"] == "1"

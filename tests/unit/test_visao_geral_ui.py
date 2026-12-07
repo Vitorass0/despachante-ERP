@@ -445,3 +445,72 @@ def test_visao_geral_destaca_sla_vencendo_em_breve_sem_inflar_sla_critico(monkey
     dfs_texto = "\n".join(df.value.to_string() for df in at.dataframe)
     assert "Carla Vence Em Breve" in dfs_texto
     assert "VENCE EM BREVE" in dfs_texto
+
+
+def test_visao_geral_os_sem_taxas_detran_nao_infla_aguardando_repasse_dua(monkeypatch):
+    t0 = datetime(2026, 11, 27, 9, 0, 0, tzinfo=TZ_RECIFE)
+    os_sem_taxa = {
+        "id": uuid4(),
+        "venda_id": uuid4(),
+        "numero_protocolo_detran": None,
+        "status_atual": StatusOrdemServico.EM_VISTORIA.value,
+        "motivo_pendencia": None,
+        "valor_dua_real": None,
+        "data_prazo_sla": FUTURO_BASE,
+        "data_conclusao": None,
+        "insumos_baixados": True,
+        "dua_repassada": False,
+        "responsavel_id": uuid4(),
+        "observacoes": None,
+        "ocorrido_em": t0,
+        "registrado_em": t0,
+        "codigo_venda": 401,
+        "papel_cliente": "PROPRIETARIO",
+        "valor_honorarios": Decimal("150.00"),
+        "valor_taxas_detran": Decimal("0.00"),
+        "valor_desconto": Decimal("0.00"),
+        "valor_total": Decimal("150.00"),
+        "status_venda": "CONTRATADO",
+        "cliente_id": uuid4(),
+        "cliente_nome": "Cliente Sem Taxa",
+        "cliente_cpf_cnpj": "52998224725",
+        "cliente_telefone": "81999990010",
+        "veiculo_id": uuid4(),
+        "veiculo_marca_modelo": "Fiat Uno",
+        "veiculo_placa": "PEA1B23",
+        "veiculo_chassi": "9BD15822586000111",
+        "veiculo_renavam": "12345678910",
+        "servico_id": uuid4(),
+        "servico_nome": "Consulta / Laudo",
+        "servico_sla_dias": 5,
+        "servico_exige_vistoria": True,
+        "agenda_data": None,
+        "agenda_turno": None,
+        "responsavel_nome": "Operador Recife",
+        "sla_atrasado": False,
+        "ja_passou_por_vistoria": True,
+    }
+    os_com_taxa = {
+        **os_sem_taxa,
+        "id": uuid4(),
+        "venda_id": uuid4(),
+        "codigo_venda": 402,
+        "valor_taxas_detran": Decimal("180.00"),
+        "valor_total": Decimal("330.00"),
+    }
+    _mock_servicos_visao_geral(
+        monkeypatch,
+        ordens_custom=[os_sem_taxa, os_com_taxa],
+        estoque_custom=[],
+        titulos_custom=[],
+    )
+
+    at = AppTest.from_file(str(PAGE_VISAO_GERAL))
+    at.session_state["usuario_autenticado"] = _usuario_teste("OPERADOR")
+    at.run(timeout=30)
+
+    assert not at.exception
+    df_status = at.dataframe[0].value
+    linha_vistoria = df_status[df_status["Status"] == "Em Vistoria"].iloc[0]
+    assert int(linha_vistoria["OS Ativas"]) == 2
+    assert int(linha_vistoria["Aguardando Repasse DUA"]) == 1

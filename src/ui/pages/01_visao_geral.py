@@ -103,7 +103,10 @@ def _render_os_por_status(os_ativas: list[dict[str, Any]], hoje_recife: date) ->
                 atrasadas_por_status[status] += 1
             elif os_row["data_prazo_sla"] == hoje_recife:
                 vencendo_hoje_por_status[status] += 1
-            if not os_row.get("dua_repassada"):
+            if (
+                Decimal(str(os_row.get("valor_taxas_detran") or 0)) > Decimal("0.00")
+                and not os_row.get("dua_repassada")
+            ):
                 aguardando_dua_por_status[status] += 1
 
         cols = st.columns(len(_ORDEM_STATUS_ATIVOS))

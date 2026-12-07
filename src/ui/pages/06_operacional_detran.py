@@ -83,7 +83,9 @@ def _render_metricas(ordens: list[dict[str, Any]]) -> None:
     total_aguardando_dua = sum(
         1
         for o in ordens
-        if not o["dua_repassada"] and o["status_atual"] not in ESTADOS_TERMINAIS_OS
+        if Decimal(str(o.get("valor_taxas_detran") or 0)) > Decimal("0.00")
+        and not o.get("dua_repassada")
+        and o["status_atual"] not in ESTADOS_TERMINAIS_OS
     )
 
     m1, m2, m3, m4 = st.columns(4)
