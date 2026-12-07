@@ -20,6 +20,7 @@ from src.ui.components import (
     ROTULOS_PAPEL_CLIENTE,
     ROTULOS_STATUS_OS,
     ROTULOS_TURNO,
+    estilizar_tabela_status,
     executar_escrita_ui,
     exibir_erro_dominio,
     exibir_flash_sucesso,
@@ -29,6 +30,11 @@ from src.ui.components import (
     formatar_data_hora_recife,
     formatar_placa,
     obter_usuario_sessao,
+    render_cabecalho_pagina,
+    render_cabecalho_secao,
+    render_kv_card,
+    render_selo_selecao,
+    render_stepper_os,
 )
 
 _FLASH_CHAVE = "operacional_os"
@@ -61,10 +67,10 @@ def _rotulo_status(status: str) -> str:
 def _formatar_prazo_sla(os_row: dict[str, Any]) -> str:
     data_str = formatar_data_br(os_row.get("data_prazo_sla"))
     if os_row.get("sla_atrasado"):
-        return f"🔴 {data_str} (ATRASADO)"
+        return f"{data_str} (ATRASADO)"
     if os_row.get("status_atual") in ESTADOS_TERMINAIS_OS:
         return data_str
-    return f"🟢 {data_str}"
+    return f"{data_str} (No prazo)"
 
 
 def _render_metricas(ordens: list[dict[str, Any]]) -> None:
@@ -77,7 +83,9 @@ def _render_metricas(ordens: list[dict[str, Any]]) -> None:
     total_aguardando_dua = sum(
         1
         for o in ordens
-        if not o["dua_repassada"] and o["status_atual"] not in ESTADOS_TERMINAIS_OS
+        if Decimal(str(o.get("valor_taxas_detran") or 0)) > Decimal("0.00")
+        and not o.get("dua_repassada")
+        and o["status_atual"] not in ESTADOS_TERMINAIS_OS
     )
 
     m1, m2, m3, m4 = st.columns(4)
@@ -86,10 +94,29 @@ def _render_metricas(ordens: list[dict[str, Any]]) -> None:
         total_exibido,
         delta=f"{total_ativas} ativa(s)",
         delta_color="off",
+        delta_arrow="off",
     )
-    m2.metric("SLA Atrasado", total_sla_atrasado)
-    m3.metric("Em Pendência Detran", total_pendencia)
-    m4.metric("Aguardando Repasse DUA", total_aguardando_dua)
+    m2.metric(
+        "SLA Atrasado",
+        total_sla_atrasado,
+        delta="Prioridade máxima" if total_sla_atrasado else "Em dia",
+        delta_color="inverse" if total_sla_atrasado else "off",
+        delta_arrow="off",
+    )
+    m3.metric(
+        "Em Pendência Detran",
+        total_pendencia,
+        delta="Exige tratativa" if total_pendencia else "Sem exigências",
+        delta_color="inverse" if total_pendencia else "off",
+        delta_arrow="off",
+    )
+    m4.metric(
+        "Aguardando Repasse DUA",
+        total_aguardando_dua,
+        delta="Guia pendente" if total_aguardando_dua else "Quitadas",
+        delta_color="off",
+        delta_arrow="off",
+    )
 
 
 def _render_filtros() -> tuple[str | None, str | None, str | None, bool]:
@@ -125,26 +152,32 @@ def _render_filtros() -> tuple[str | None, str | None, str | None, bool]:
 def _render_tabela_ordens(ordens: list[dict[str, Any]]) -> None:
     atrasadas = sum(1 for o in ordens if o.get("sla_atrasado"))
     if atrasadas > 0:
-        st.warning(f"⚠️ Atenção: {atrasadas} Ordem(ns) de Serviço com prazo de SLA atrasado.")
+        st.warning(
+            f"Atenção: {atrasadas} Ordem(ns) de Serviço com prazo de SLA atrasado.",
+            icon=":material/warning:",
+        )
 
     st.dataframe(
-        [
-            {
-                "Venda": f"#{o['codigo_venda']}",
-                "Cliente": o["cliente_nome"],
-                "Veículo / Placa": (
-                    f"{o['veiculo_marca_modelo']} ({formatar_placa(o.get('veiculo_placa'))})"
-                ),
-                "Serviço": o["servico_nome"],
-                "Status Atual": _rotulo_status(o["status_atual"]),
-                "Protocolo Detran": o.get("numero_protocolo_detran") or "—",
-                "DUA Repassada": "Sim" if o["dua_repassada"] else "Não",
-                "Insumos Baixados": "Sim" if o["insumos_baixados"] else "Não",
-                "Prazo SLA": _formatar_prazo_sla(o),
-                "Responsável": o["responsavel_nome"],
-            }
-            for o in ordens
-        ],
+        estilizar_tabela_status(
+            [
+                {
+                    "Venda": f"#{o['codigo_venda']}",
+                    "Cliente": o["cliente_nome"],
+                    "Veículo / Placa": (
+                        f"{o['veiculo_marca_modelo']} ({formatar_placa(o.get('veiculo_placa'))})"
+                    ),
+                    "Serviço": o["servico_nome"],
+                    "Status Atual": _rotulo_status(o["status_atual"]),
+                    "Protocolo Detran": o.get("numero_protocolo_detran") or "—",
+                    "DUA Repassada": "Sim" if o["dua_repassada"] else "Não",
+                    "Insumos Baixados": "Sim" if o["insumos_baixados"] else "Não",
+                    "Prazo SLA": _formatar_prazo_sla(o),
+                    "Responsável": o["responsavel_nome"],
+                }
+                for o in ordens
+            ],
+            ("Status Atual", "DUA Repassada", "Prazo SLA"),
+        ),
         width="stretch",
         hide_index=True,
     )
@@ -152,54 +185,74 @@ def _render_tabela_ordens(ordens: list[dict[str, Any]]) -> None:
 
 def _render_resumo_os(detalhe: dict[str, Any]) -> None:
     status_atual = detalhe["status_atual"]
+    var_status = (
+        "ok"
+        if status_atual == StatusOrdemServico.CONCLUIDO
+        else (
+            "err"
+            if status_atual == StatusOrdemServico.PENDENCIA_DETRAN or detalhe.get("sla_atrasado")
+            else ("neutral" if status_atual == StatusOrdemServico.CANCELADO else "brand")
+        )
+    )
     with st.container(border=True):
-        st.markdown(f"### Venda #{detalhe['codigo_venda']} — {detalhe['servico_nome']}")
-        st.caption(
-            f"Status atual: **{_rotulo_status(status_atual)}** · "
-            f"Protocolo Detran-PE: **{detalhe.get('numero_protocolo_detran') or '—'}** · "
-            f"Prazo SLA: **{_formatar_prazo_sla(detalhe)}**"
+        render_cabecalho_secao(
+            f"Dossiê Operacional — Venda #{detalhe['codigo_venda']} · {detalhe['servico_nome']}",
+            f"Protocolo Detran-PE: {detalhe.get('numero_protocolo_detran') or '—'} · "
+            f"Prazo SLA: {_formatar_prazo_sla(detalhe)}",
+            pill=(_rotulo_status(status_atual), var_status),
+        )
+        render_stepper_os(
+            status_atual=status_atual,
+            exige_vistoria=bool(detalhe["servico_exige_vistoria"]),
+            ja_passou_por_vistoria=bool(detalhe["ja_passou_por_vistoria"]),
+            dua_repassada=bool(detalhe["dua_repassada"]),
+            insumos_baixados=bool(detalhe["insumos_baixados"]),
         )
 
         if detalhe.get("motivo_pendencia"):
             motivo_rot = ROTULOS_MOTIVO_PENDENCIA.get(
                 detalhe["motivo_pendencia"], detalhe["motivo_pendencia"]
             )
-            st.warning(f"Motivo da pendência atual: **{motivo_rot}**")
+            st.warning(
+                f"Motivo da pendência atual: **{motivo_rot}**",
+                icon=":material/warning:",
+            )
 
         c1, c2, c3 = st.columns(3)
         papel_rot = ROTULOS_PAPEL_CLIENTE.get(detalhe["papel_cliente"], detalhe["papel_cliente"])
         with c1:
-            st.markdown(
-                "  \n".join(
-                    [
-                        f"**Cliente:** {detalhe['cliente_nome']}",
-                        f"**CPF/CNPJ:** {formatar_cpf_cnpj(detalhe.get('cliente_cpf_cnpj'))}",
-                        f"**Papel:** {papel_rot}",
-                        f"**Telefone:** {detalhe.get('cliente_telefone') or '—'}",
-                    ]
-                )
+            render_kv_card(
+                "Titular / Cliente",
+                [
+                    ("Cliente", detalhe["cliente_nome"], False),
+                    ("CPF/CNPJ", formatar_cpf_cnpj(detalhe.get("cliente_cpf_cnpj")), True),
+                    ("Papel", papel_rot, False),
+                    ("Telefone", detalhe.get("cliente_telefone") or "—", False),
+                ],
             )
 
         with c2:
             exige_vist_txt = "Sim" if detalhe["servico_exige_vistoria"] else "Não"
             passou_vist_txt = "Sim" if detalhe["ja_passou_por_vistoria"] else "Não"
-            linhas_veic = [
-                f"**Veículo:** {detalhe['veiculo_marca_modelo']}",
-                f"**Placa:** {formatar_placa(detalhe.get('veiculo_placa'))}",
-                f"**Chassi:** `{detalhe['veiculo_chassi']}`",
-                f"**Serviço:** {detalhe['servico_nome']}",
-                f"**Exige vistoria:** {exige_vist_txt}",
-                f"**Já passou por vistoria:** {passou_vist_txt}",
+            pares_veic: list[tuple[str, str, bool]] = [
+                ("Veículo", detalhe["veiculo_marca_modelo"], False),
+                ("Placa", formatar_placa(detalhe.get("veiculo_placa")), True),
+                ("Chassi", detalhe["veiculo_chassi"], True),
+                ("Vistoria (Exige / Passou)", f"{exige_vist_txt} / {passou_vist_txt}", False),
             ]
             if detalhe.get("agenda_data"):
                 turno_rot = ROTULOS_TURNO.get(
                     detalhe.get("agenda_turno") or "",
                     detalhe.get("agenda_turno") or "—",
                 )
-                linhas_veic.append(
-                    f"**Agenda:** {formatar_data_br(detalhe['agenda_data'])} ({turno_rot})"
+                pares_veic.append(
+                    (
+                        "Agendamento",
+                        f"{formatar_data_br(detalhe['agenda_data'])} ({turno_rot})",
+                        False,
+                    )
                 )
-            st.markdown("  \n".join(linhas_veic))
+            render_kv_card("Veículo e Vistoria", pares_veic)
 
         with c3:
             valor_dua_real_txt = (
@@ -208,35 +261,38 @@ def _render_resumo_os(detalhe: dict[str, Any]) -> None:
                 else "Não repassada"
             )
             insumos_txt = "Sim" if detalhe["insumos_baixados"] else "Não (baixa ao avançar)"
-            linhas_op = [
-                f"**Taxas Detran estimadas:** {formatar_brl(detalhe.get('valor_taxas_detran'))}",
-                f"**DUA real paga:** {valor_dua_real_txt}",
-                f"**Insumos baixados:** {insumos_txt}",
-                f"**Responsável:** {detalhe['responsavel_nome']}",
-                f"**Aberta em:** {formatar_data_hora_recife(detalhe.get('ocorrido_em'))}",
+            pares_op: list[tuple[str, str, bool]] = [
+                ("Taxas Estimadas", formatar_brl(detalhe.get("valor_taxas_detran")), False),
+                ("DUA Real Paga", valor_dua_real_txt, False),
+                ("Insumos Baixados", insumos_txt, False),
+                ("Responsável", detalhe["responsavel_nome"], False),
+                ("Aberta em", formatar_data_hora_recife(detalhe.get("ocorrido_em")), False),
             ]
             if detalhe.get("data_conclusao"):
-                linhas_op.append(
-                    f"**Concluída em:** {formatar_data_hora_recife(detalhe['data_conclusao'])}"
+                pares_op.append(
+                    ("Concluída em", formatar_data_hora_recife(detalhe["data_conclusao"]), False)
                 )
-            st.markdown("  \n".join(linhas_op))
+            render_kv_card("Execução e Taxas", pares_op)
 
         if detalhe.get("observacoes"):
             st.caption(f"Observações da OS: {detalhe['observacoes']}")
 
-        st.markdown("**Kit de Materiais do Serviço**")
+        st.markdown("##### Kit de Materiais do Serviço")
         materiais_kit = detalhe.get("materiais_kit") or []
         if materiais_kit:
             st.dataframe(
-                [
-                    {
-                        "Insumo": item["insumo_nome"],
-                        "Quantidade": f"{item['quantidade_padrao']:.2f}",
-                        "Unidade": item["unidade_medida"],
-                        "Situação": "Ativo" if item.get("insumo_ativo", True) else "Inativo",
-                    }
-                    for item in materiais_kit
-                ],
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Insumo": item["insumo_nome"],
+                            "Quantidade": f"{item['quantidade_padrao']:.2f}",
+                            "Unidade": item["unidade_medida"],
+                            "Situação": "Ativo" if item.get("insumo_ativo", True) else "Inativo",
+                        }
+                        for item in materiais_kit
+                    ],
+                    ("Situação",),
+                ),
                 width="stretch",
                 hide_index=True,
             )
@@ -249,60 +305,75 @@ def _render_secao_repasse_dua(
     usuario: dict[str, Any],
     sel_os_id: str,
 ) -> None:
-    st.markdown("#### Repasse da Guia DUA")
-    if detalhe["dua_repassada"]:
-        valor_pago_fmt = formatar_brl(detalhe["valor_dua_real"])
-        st.success(f"Guia DUA já repassada — Valor real pago: **{valor_pago_fmt}**")
-        return
-
-    if detalhe["status_atual"] in ESTADOS_TERMINAIS_OS:
-        st.info(
-            f"Ordem de Serviço em estado terminal ({_rotulo_status(detalhe['status_atual'])}). "
-            "Repasse DUA indisponível."
+    with st.container(border=True):
+        taxa_est_fmt = formatar_brl(detalhe.get("valor_taxas_detran"))
+        render_cabecalho_secao(
+            "1. Repasse da Guia DUA",
+            f"Taxa estimada no contrato: {taxa_est_fmt}",
+            pill=(
+                "Liquidada" if detalhe["dua_repassada"] else "Pendente",
+                "ok" if detalhe["dua_repassada"] else "warn",
+            ),
         )
-        return
-
-    valor_taxas = Decimal(str(detalhe.get("valor_taxas_detran") or "0.00"))
-    valor_inicial = max(float(valor_taxas), 0.01) if valor_taxas > Decimal("0.00") else 1.00
-    hoje_recife = agora().date()
-
-    with st.form(f"form_repasse_dua_{sel_os_id}"):
-        valor_dua_input = st.number_input(
-            "Valor real da guia DUA (R$) *",
-            min_value=0.01,
-            value=valor_inicial,
-            step=10.00,
-            format="%.2f",
-            key=f"op_dua_valor_{sel_os_id}",
-        )
-        c_forma, c_data = st.columns(2)
-        forma_pagamento = c_forma.selectbox(
-            "Forma de pagamento *",
-            options=[f.value for f in FormaPagamento],
-            format_func=lambda f: ROTULOS_FORMA_PAGAMENTO.get(f, f),
-            key=f"op_dua_forma_{sel_os_id}",
-        )
-        data_repasse = c_data.date_input(
-            "Data do repasse",
-            value=hoje_recife,
-            key=f"op_dua_data_{sel_os_id}",
-        )
-
-        if st.form_submit_button("Registrar Repasse DUA", type="primary"):
-            valor_dua_dec = Decimal(str(valor_dua_input)).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+        if detalhe["dua_repassada"]:
+            valor_pago_fmt = formatar_brl(detalhe["valor_dua_real"])
+            st.success(
+                f"Guia DUA já repassada — Valor real pago: **{valor_pago_fmt}**",
+                icon=":material/check_circle:",
             )
-            executar_escrita_ui(
-                _FLASH_CHAVE,
-                "Repasse da guia DUA registrado com sucesso.",
-                lambda: operacional_service.registrar_repasse_dua(
-                    os_id=sel_os_id,
-                    valor_dua_real=valor_dua_dec,
-                    forma_pagamento=forma_pagamento,
-                    usuario_id=usuario["id"],
-                    ocorrido_em=combinar_data_ui(data_repasse),
-                ),
+            return
+
+        if detalhe["status_atual"] in ESTADOS_TERMINAIS_OS:
+            st.info(
+                f"Ordem de Serviço em estado terminal "
+                f"({_rotulo_status(detalhe['status_atual'])}). Repasse DUA indisponível.",
+                icon=":material/info:",
             )
+            return
+
+        valor_taxas = Decimal(str(detalhe.get("valor_taxas_detran") or "0.00"))
+        valor_inicial = max(float(valor_taxas), 0.01) if valor_taxas > Decimal("0.00") else 1.00
+        hoje_recife = agora().date()
+
+        with st.form(f"form_repasse_dua_{sel_os_id}"):
+            valor_dua_input = st.number_input(
+                "Valor real da guia DUA (R$) *",
+                min_value=0.01,
+                value=valor_inicial,
+                step=10.00,
+                format="%.2f",
+                key=f"op_dua_valor_{sel_os_id}",
+            )
+            c_forma, c_data = st.columns(2)
+            forma_pagamento = c_forma.selectbox(
+                "Forma de pagamento *",
+                options=[f.value for f in FormaPagamento],
+                format_func=lambda f: ROTULOS_FORMA_PAGAMENTO.get(f, f),
+                key=f"op_dua_forma_{sel_os_id}",
+            )
+            data_repasse = c_data.date_input(
+                "Data do repasse",
+                value=hoje_recife,
+                key=f"op_dua_data_{sel_os_id}",
+            )
+
+            if st.form_submit_button(
+                "Registrar Repasse DUA", type="primary", icon=":material/receipt_long:"
+            ):
+                valor_dua_dec = Decimal(str(valor_dua_input)).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                executar_escrita_ui(
+                    _FLASH_CHAVE,
+                    "Repasse da guia DUA registrado com sucesso.",
+                    lambda: operacional_service.registrar_repasse_dua(
+                        os_id=sel_os_id,
+                        valor_dua_real=valor_dua_dec,
+                        forma_pagamento=forma_pagamento,
+                        usuario_id=usuario["id"],
+                        ocorrido_em=combinar_data_ui(data_repasse),
+                    ),
+                )
 
 
 def _render_secao_avancar_etapa(
@@ -310,7 +381,6 @@ def _render_secao_avancar_etapa(
     usuario: dict[str, Any],
     sel_os_id: str,
 ) -> None:
-    st.markdown("#### Avançar Etapa")
     status_atual = detalhe["status_atual"]
     proximas_etapas = listar_proximas_etapas(
         status_atual,
@@ -319,123 +389,144 @@ def _render_secao_avancar_etapa(
         incluir_cancelado=False,
     )
 
-    if status_atual in ESTADOS_TERMINAIS_OS or not proximas_etapas:
-        st.info(
-            f"Ordem de Serviço encerrada em **{_rotulo_status(status_atual)}**. "
-            "Não há próximas etapas disponíveis."
+    with st.container(border=True):
+        render_cabecalho_secao(
+            "2. Avançar Etapa na Esteira",
+            "Transições governadas pela máquina de estados regulatória do Detran-PE.",
+            pill=(_rotulo_status(status_atual), "brand"),
         )
-        return
-
-    opcoes_etapas = [etapa.value for etapa in proximas_etapas]
-    chave_etapa = f"op_proxima_etapa_{sel_os_id}"
-    if st.session_state.get(chave_etapa) not in opcoes_etapas:
-        st.session_state[chave_etapa] = opcoes_etapas[0]
-
-    proxima_etapa = st.selectbox(
-        "Próxima etapa *",
-        options=opcoes_etapas,
-        format_func=_rotulo_status,
-        key=chave_etapa,
-    )
-
-    if (
-        status_atual == StatusOrdemServico.AGUARDANDO_DOCUMENTOS
-        and not detalhe["insumos_baixados"]
-        and proxima_etapa in ESTADOS_ATIVOS_BAIXA_INSUMOS
-        and (detalhe.get("materiais_kit") or [])
-    ):
-        st.caption(
-            "Ao sair de Aguardando Documentos, o kit de materiais do serviço "
-            "será baixado do estoque."
-        )
-
-    hoje_recife = agora().date()
-    sufixo_form = f"{sel_os_id}_{status_atual}"
-    with st.form(f"form_avancar_etapa_{sufixo_form}"):
-        numero_protocolo: str | None = None
-        motivo_pendencia: str | None = None
-
-        if proxima_etapa == StatusOrdemServico.PROTOCOLADO_DETRAN:
-            numero_protocolo = st.text_input(
-                "Número do protocolo Detran-PE *",
-                value=detalhe.get("numero_protocolo_detran") or "",
-                placeholder="Ex.: PE-2026-123456",
-                key=f"op_protocolo_{sufixo_form}",
+        if status_atual in ESTADOS_TERMINAIS_OS or not proximas_etapas:
+            st.info(
+                f"Ordem de Serviço encerrada em **{_rotulo_status(status_atual)}**. "
+                "Não há próximas etapas disponíveis.",
+                icon=":material/task_alt:",
             )
-        elif proxima_etapa == StatusOrdemServico.PENDENCIA_DETRAN:
-            motivo_pendencia = st.selectbox(
-                "Motivo da pendência *",
-                options=[m.value for m in MotivoPendenciaOS],
-                format_func=lambda m: ROTULOS_MOTIVO_PENDENCIA.get(m, m),
-                key=f"op_motivo_pend_{sufixo_form}",
+            return
+
+        opcoes_etapas = [etapa.value for etapa in proximas_etapas]
+        chave_etapa = f"op_proxima_etapa_{sel_os_id}"
+        if st.session_state.get(chave_etapa) not in opcoes_etapas:
+            st.session_state[chave_etapa] = opcoes_etapas[0]
+
+        proxima_etapa = st.selectbox(
+            "Próxima etapa *",
+            options=opcoes_etapas,
+            format_func=_rotulo_status,
+            key=chave_etapa,
+        )
+
+        if (
+            status_atual == StatusOrdemServico.AGUARDANDO_DOCUMENTOS
+            and not detalhe["insumos_baixados"]
+            and proxima_etapa in ESTADOS_ATIVOS_BAIXA_INSUMOS
+            and (detalhe.get("materiais_kit") or [])
+        ):
+            st.caption(
+                "Ao sair de Aguardando Documentos, o kit de materiais do serviço "
+                "será baixado do estoque."
             )
 
-        c_data, c_obs = st.columns([1, 2])
-        data_transicao = c_data.date_input(
-            "Data da transição",
-            value=hoje_recife,
-            key=f"op_data_transicao_{sufixo_form}",
-        )
-        observacao = c_obs.text_input(
-            "Observação (opcional)",
-            placeholder="Detalhes sobre a movimentação no Detran-PE...",
-            key=f"op_obs_transicao_{sufixo_form}",
-        )
+        hoje_recife = agora().date()
+        sufixo_form = f"{sel_os_id}_{status_atual}"
+        with st.form(f"form_avancar_etapa_{sufixo_form}"):
+            numero_protocolo: str | None = None
+            motivo_pendencia: str | None = None
 
-        if st.form_submit_button("Avançar Etapa", type="primary"):
-            executar_escrita_ui(
-                _FLASH_CHAVE,
-                "Etapa da Ordem de Serviço atualizada com sucesso.",
-                lambda: operacional_service.avancar_status_os(
-                    os_id=sel_os_id,
-                    novo_status=proxima_etapa,
-                    usuario_id=usuario["id"],
-                    ocorrido_em=combinar_data_ui(data_transicao),
-                    numero_protocolo_detran=numero_protocolo or None,
-                    motivo_pendencia=motivo_pendencia,
-                    observacao=observacao or None,
-                ),
+            if proxima_etapa == StatusOrdemServico.PROTOCOLADO_DETRAN:
+                numero_protocolo = st.text_input(
+                    "Número do protocolo Detran-PE *",
+                    value=detalhe.get("numero_protocolo_detran") or "",
+                    placeholder="Ex.: PE-2026-123456",
+                    key=f"op_protocolo_{sufixo_form}",
+                )
+            elif proxima_etapa == StatusOrdemServico.PENDENCIA_DETRAN:
+                motivo_pendencia = st.selectbox(
+                    "Motivo da pendência *",
+                    options=[m.value for m in MotivoPendenciaOS],
+                    format_func=lambda m: ROTULOS_MOTIVO_PENDENCIA.get(m, m),
+                    key=f"op_motivo_pend_{sufixo_form}",
+                )
+
+            c_data, c_obs = st.columns([1, 2])
+            data_transicao = c_data.date_input(
+                "Data da transição",
+                value=hoje_recife,
+                key=f"op_data_transicao_{sufixo_form}",
             )
+            observacao = c_obs.text_input(
+                "Observação (opcional)",
+                placeholder="Detalhes sobre a movimentação no Detran-PE...",
+                key=f"op_obs_transicao_{sufixo_form}",
+            )
+
+            if st.form_submit_button(
+                "Avançar Etapa", type="primary", icon=":material/arrow_forward:"
+            ):
+                executar_escrita_ui(
+                    _FLASH_CHAVE,
+                    "Etapa da Ordem de Serviço atualizada com sucesso.",
+                    lambda: operacional_service.avancar_status_os(
+                        os_id=sel_os_id,
+                        novo_status=proxima_etapa,
+                        usuario_id=usuario["id"],
+                        ocorrido_em=combinar_data_ui(data_transicao),
+                        numero_protocolo_detran=numero_protocolo or None,
+                        motivo_pendencia=motivo_pendencia,
+                        observacao=observacao or None,
+                    ),
+                )
 
 
 def _render_linha_tempo(detalhe: dict[str, Any]) -> None:
-    st.markdown("#### Linha do Tempo da Ordem de Serviço")
-    historico = detalhe.get("historico") or []
-    if not historico:
-        st.info("Nenhum evento registrado na linha do tempo desta Ordem de Serviço.")
-        return
-
-    for ev in historico:
-        data_str = formatar_data_hora_recife(ev["ocorrido_em"])
-        novo_rotulo = _rotulo_status(ev["status_novo"])
-        if ev.get("status_anterior"):
-            ant_rotulo = _rotulo_status(ev["status_anterior"])
-            etapa_texto = f"{ant_rotulo} -> {novo_rotulo}"
-        else:
-            etapa_texto = f"Abertura ({novo_rotulo})"
-
-        linhas = [f"- **{data_str}** — **{etapa_texto}** · Responsável: {ev['usuario_nome']}"]
-        if ev.get("motivo_pendencia"):
-            motivo_rot = ROTULOS_MOTIVO_PENDENCIA.get(
-                ev["motivo_pendencia"], ev["motivo_pendencia"]
+    with st.container(border=True):
+        historico = detalhe.get("historico") or []
+        render_cabecalho_secao(
+            "Linha do Tempo da Ordem de Serviço",
+            "Trilha cronológica auditável de eventos e transições no Detran-PE.",
+            pill=(f"{len(historico)} evento(s)", "neutral"),
+        )
+        if not historico:
+            st.info(
+                "Nenhum evento registrado na linha do tempo desta Ordem de Serviço.",
+                icon=":material/history:",
             )
-            linhas.append(f"  - Motivo da pendência: **{motivo_rot}**")
-        if ev.get("observacao"):
-            linhas.append(f"  - Observação: {ev['observacao']}")
-        st.markdown("\n".join(linhas))
+            return
+
+        for ev in historico:
+            data_str = formatar_data_hora_recife(ev["ocorrido_em"])
+            novo_rotulo = _rotulo_status(ev["status_novo"])
+            if ev.get("status_anterior"):
+                ant_rotulo = _rotulo_status(ev["status_anterior"])
+                etapa_texto = f"{ant_rotulo} -> {novo_rotulo}"
+            else:
+                etapa_texto = f"Abertura ({novo_rotulo})"
+
+            linhas = [f"- **{data_str}** — **{etapa_texto}** · Responsável: {ev['usuario_nome']}"]
+            if ev.get("motivo_pendencia"):
+                motivo_rot = ROTULOS_MOTIVO_PENDENCIA.get(
+                    ev["motivo_pendencia"], ev["motivo_pendencia"]
+                )
+                linhas.append(f"  - Motivo da pendência: **{motivo_rot}**")
+            if ev.get("observacao"):
+                linhas.append(f"  - Observação: {ev['observacao']}")
+            st.markdown("\n".join(linhas))
 
 
 def main() -> None:
     usuario = obter_usuario_sessao()
-    st.title("🏛️ Operacional Detran-PE")
-    st.caption(
+    render_cabecalho_pagina(
+        "Operacional Detran-PE",
         "Esteira operacional de Ordens de Serviço no Detran-PE: monitoramento de SLA, "
-        "repasse da guia DUA, transição de etapas com baixa automática de insumos e linha do tempo."
+        "repasse da guia DUA, transição de etapas com baixa automática de insumos "
+        "e linha do tempo.",
+        modulo="ESTEIRA REGULATÓRIA · DETRAN-PE",
+        usuario=usuario,
     )
     exibir_flash_sucesso(_FLASH_CHAVE)
 
     container_metricas = st.container()
-    status_arg, placa_arg, cliente_arg, apenas_sla_atrasado = _render_filtros()
+    with st.container(border=True):
+        status_arg, placa_arg, cliente_arg, apenas_sla_atrasado = _render_filtros()
     ordens = _carregar_ordens_servico(
         status_arg,
         placa_arg,
@@ -447,17 +538,26 @@ def main() -> None:
         _render_metricas(ordens)
 
     if not ordens:
-        st.info("Nenhuma Ordem de Serviço encontrada para os filtros selecionados.")
+        st.info(
+            "Nenhuma Ordem de Serviço encontrada para os filtros selecionados.",
+            icon=":material/search_off:",
+        )
         return
 
-    _render_tabela_ordens(ordens)
-    st.divider()
+    with st.container(border=True):
+        render_cabecalho_secao(
+            "Fila de Ordens de Serviço",
+            "Selecione uma OS abaixo para inspecionar o dossiê, repassar DUA ou avançar etapa.",
+            pill=(f"{len(ordens)} OS listada(s)", "brand"),
+        )
+        _render_tabela_ordens(ordens)
 
     ordens_map = {str(o["id"]): o for o in ordens}
     if st.session_state.get("op_os_selecionada") not in ordens_map:
         st.session_state["op_os_selecionada"] = next(iter(ordens_map))
 
-    sel_os_id = st.selectbox(
+    c_sel, c_selo = st.columns([4, 1.35])
+    sel_os_id = c_sel.selectbox(
         "Selecionar Ordem de Serviço para detalhes e ações",
         options=list(ordens_map.keys()),
         format_func=lambda oid: (
@@ -469,6 +569,23 @@ def main() -> None:
         ),
         key="op_os_selecionada",
     )
+    os_sel_row = ordens_map[sel_os_id]
+    var_os_sel = (
+        "ok"
+        if os_sel_row["status_atual"] == StatusOrdemServico.CONCLUIDO
+        else (
+            "err"
+            if os_sel_row["status_atual"] == StatusOrdemServico.PENDENCIA_DETRAN
+            or os_sel_row.get("sla_atrasado")
+            else (
+                "neutral"
+                if os_sel_row["status_atual"] == StatusOrdemServico.CANCELADO
+                else "brand"
+            )
+        )
+    )
+    with c_selo:
+        render_selo_selecao(_rotulo_status(os_sel_row["status_atual"]), var_os_sel)
 
     try:
         detalhe = _carregar_detalhe_os(sel_os_id)
@@ -484,7 +601,6 @@ def main() -> None:
     with col_etapa:
         _render_secao_avancar_etapa(detalhe, usuario, sel_os_id)
 
-    st.divider()
     _render_linha_tempo(detalhe)
 
 

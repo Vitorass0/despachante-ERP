@@ -171,6 +171,10 @@ def _executar_movimentacao_manual(
         insumo = insumos_map.get(alvo_insumo_id)
         if insumo is None:
             raise EntidadeNaoEncontradaError("Insumo não encontrado.")
+        if tipo == TipoMovimentacaoEstoque.SAIDA_CONSUMO_INTERNO and not insumo["ativo"]:
+            raise RegraNegocioError(
+                f"Insumo '{insumo['nome']}' está inativo e não pode registrar consumo interno."
+            )
 
         ultimos = obter_ultimo_ocorrido_insumos_db(uow_conn, [alvo_insumo_id])
         movimentacao_id = registrar_movimentacao_travada(

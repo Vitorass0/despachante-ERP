@@ -9,6 +9,7 @@ import streamlit as st
 from src.domain.enums import PerfilUsuario, TipoPessoa
 from src.services import cadastros_service
 from src.ui.components import (
+    estilizar_tabela_status,
     exibir_erro_dominio,
     exibir_flash_sucesso,
     formatar_brl,
@@ -17,6 +18,9 @@ from src.ui.components import (
     formatar_placa,
     obter_usuario_sessao,
     registrar_flash_sucesso,
+    render_cabecalho_pagina,
+    render_cabecalho_secao,
+    render_pill_html,
 )
 
 
@@ -91,7 +95,7 @@ def _cabecalho_listagem(
     carregador: Callable[[bool, str], list[dict[str, Any]]],
 ) -> list[dict[str, Any]]:
     exibir_flash_sucesso(chave)
-    col_busca, col_ativos = st.columns([3, 1])
+    col_busca, col_ativos = st.columns([3.5, 1.2])
     busca = col_busca.text_input(
         "Busca rápida",
         placeholder=placeholder_busca,
@@ -102,7 +106,18 @@ def _cabecalho_listagem(
         value=False,
         key=f"inativos_{chave}",
     )
-    return carregador(not exibir_inativos, busca.strip())
+    registros = carregador(not exibir_inativos, busca.strip())
+    qtd_ativos = sum(1 for r in registros if r.get("ativo", True))
+    qtd_inativos = len(registros) - qtd_ativos
+    pills = [render_pill_html(f"{len(registros)} exibido(s)", "brand")]
+    if exibir_inativos and qtd_inativos > 0:
+        pills.append(render_pill_html(f"{qtd_inativos} inativo(s)", "neutral"))
+    st.markdown(
+        f'<div class="erp-pills-inline" style="margin:0.15rem 0 0.55rem 0;">'
+        f'{"".join(pills)}</div>',
+        unsafe_allow_html=True,
+    )
+    return registros
 
 
 def _render_status_e_botao(
@@ -118,8 +133,21 @@ def _render_status_e_botao(
     proximo_status = not ativo_atual
     rotulo_acao = f"Inativar {rotulo_entidade}" if ativo_atual else f"Reativar {rotulo_entidade}"
     tipo_botao = "secondary" if ativo_atual else "primary"
-    st.caption(f"Status atual: **{'Ativo' if ativo_atual else 'Inativo'}**")
-    if st.button(rotulo_acao, key=chave_botao, type=tipo_botao):
+    icone_acao = ":material/block:" if ativo_atual else ":material/check_circle:"
+    c_info, c_acao = st.columns([3, 1.4])
+    with c_info:
+        st.caption(
+            f"Status atual: **{'Ativo' if ativo_atual else 'Inativo'}** · "
+            "Registros inativos preservam histórico, mas não aparecem em novos lançamentos."
+        )
+    clicou_status = c_acao.button(
+        rotulo_acao,
+        key=chave_botao,
+        type=tipo_botao,
+        icon=icone_acao,
+        width="stretch",
+    )
+    if clicou_status:
         msg = (
             f"{rotulo_entidade} reativado com sucesso."
             if proximo_status
@@ -157,11 +185,15 @@ def _render_aba_clientes(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
-        st.info("Nenhum cliente encontrado para o filtro informado.")
+        st.info("Nenhum cliente encontrado para o filtro informado.", icon=":material/search_off:")
 
-    with st.expander("➕ Novo Cliente", expanded=False):
+    with st.expander("Novo Cliente", expanded=False, icon=":material/person_add:"):
         with st.form("form_criar_cliente"):
             c1, c2, c3 = st.columns([1, 2, 3])
             tipo_pessoa = c1.selectbox(
@@ -175,7 +207,9 @@ def _render_aba_clientes(usuario: dict[str, Any]) -> None:
             email = c5.text_input("E-mail", placeholder="cliente@exemplo.com")
             cnh = c6.text_input("CNH", placeholder="Opcional (PF)")
 
-            if st.form_submit_button("Cadastrar Cliente", type="primary"):
+            if st.form_submit_button(
+                "Cadastrar Cliente", type="primary", icon=":material/check:"
+            ):
                 _executar_escrita(
                     "clientes",
                     "Cliente cadastrado com sucesso.",
@@ -191,7 +225,9 @@ def _render_aba_clientes(usuario: dict[str, Any]) -> None:
                 )
 
     if registros:
-        with st.expander("✏️ Editar ou Ativar/Inativar Cliente", expanded=False):
+        with st.expander(
+            "Editar ou Ativar/Inativar Cliente", expanded=False, icon=":material/edit:"
+        ):
             opcoes = {str(r["id"]): r for r in registros}
             sel_id = st.selectbox(
                 "Selecione o cliente",
@@ -220,7 +256,9 @@ def _render_aba_clientes(usuario: dict[str, Any]) -> None:
                 email_edit = c5.text_input("E-mail", value=atual["email"] or "")
                 cnh_edit = c6.text_input("CNH", value=atual["cnh"] or "")
 
-                if st.form_submit_button("Salvar Alterações do Cliente"):
+                if st.form_submit_button(
+                    "Salvar Alterações do Cliente", icon=":material/save:"
+                ):
                     _executar_escrita(
                         "clientes",
                         "Cliente atualizado com sucesso.",
@@ -271,11 +309,19 @@ def _render_aba_veiculos(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
-        st.info("Nenhum veículo encontrado para o filtro informado.")
+        st.info("Nenhum veículo encontrado para o filtro informado.", icon=":material/search_off:")
 
-    with st.expander("➕ Novo Veículo (inclusive 1º Emplacamento 0 km)", expanded=False):
+    with st.expander(
+        "Novo Veículo (inclusive 1º Emplacamento 0 km)",
+        expanded=False,
+        icon=":material/directions_car:",
+    ):
         with st.form("form_criar_veiculo"):
             c1, c2, c3 = st.columns(3)
             chassi = c1.text_input("Chassi *", placeholder="Ex.: 9BWZZZ377VT004251")
@@ -301,7 +347,9 @@ def _render_aba_veiculos(usuario: dict[str, Any]) -> None:
             )
             cor = c6.text_input("Cor", placeholder="Ex.: Branco")
 
-            if st.form_submit_button("Cadastrar Veículo", type="primary"):
+            if st.form_submit_button(
+                "Cadastrar Veículo", type="primary", icon=":material/check:"
+            ):
                 _executar_escrita(
                     "veiculos",
                     "Veículo cadastrado com sucesso.",
@@ -317,7 +365,9 @@ def _render_aba_veiculos(usuario: dict[str, Any]) -> None:
                 )
 
     if registros:
-        with st.expander("✏️ Editar ou Ativar/Inativar Veículo", expanded=False):
+        with st.expander(
+            "Editar ou Ativar/Inativar Veículo", expanded=False, icon=":material/edit:"
+        ):
             opcoes = {str(r["id"]): r for r in registros}
             sel_id = st.selectbox(
                 "Selecione o veículo",
@@ -350,7 +400,9 @@ def _render_aba_veiculos(usuario: dict[str, Any]) -> None:
                 limpar_ano = c5.checkbox("Limpar ano/modelo", value=False)
                 cor_edit = c6.text_input("Cor", value=atual["cor"] or "")
 
-                if st.form_submit_button("Salvar Alterações do Veículo"):
+                if st.form_submit_button(
+                    "Salvar Alterações do Veículo", icon=":material/save:"
+                ):
                     _executar_escrita(
                         "veiculos",
                         "Veículo atualizado com sucesso.",
@@ -403,14 +455,18 @@ def _render_aba_insumos(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
         st.caption(
             "Saldo atual e custo médio são atualizados exclusivamente por Compras, Estoque e OS."
         )
     else:
-        st.info("Nenhum insumo encontrado para o filtro informado.")
+        st.info("Nenhum insumo encontrado para o filtro informado.", icon=":material/search_off:")
 
-    with st.expander("➕ Novo Insumo", expanded=False):
+    with st.expander("Novo Insumo", expanded=False, icon=":material/add_box:"):
         with st.form("form_criar_insumo"):
             c1, c2, c3 = st.columns([2, 1, 1])
             nome = c1.text_input("Nome *", placeholder="Ex.: Envelope pardo A4")
@@ -425,7 +481,9 @@ def _render_aba_insumos(usuario: dict[str, Any]) -> None:
                 "Estoque mínimo", min_value=0.0, value=0.0, step=1.0, format="%.2f"
             )
 
-            if st.form_submit_button("Cadastrar Insumo", type="primary"):
+            if st.form_submit_button(
+                "Cadastrar Insumo", type="primary", icon=":material/check:"
+            ):
                 _executar_escrita(
                     "insumos",
                     "Insumo cadastrado com sucesso.",
@@ -440,7 +498,9 @@ def _render_aba_insumos(usuario: dict[str, Any]) -> None:
                 )
 
     if registros:
-        with st.expander("✏️ Editar ou Ativar/Inativar Insumo", expanded=False):
+        with st.expander(
+            "Editar ou Ativar/Inativar Insumo", expanded=False, icon=":material/edit:"
+        ):
             opcoes = {str(r["id"]): r for r in registros}
             sel_id = st.selectbox(
                 "Selecione o insumo",
@@ -468,7 +528,9 @@ def _render_aba_insumos(usuario: dict[str, Any]) -> None:
                     format="%.2f",
                 )
 
-                if st.form_submit_button("Salvar Alterações do Insumo"):
+                if st.form_submit_button(
+                    "Salvar Alterações do Insumo", icon=":material/save:"
+                ):
                     _executar_escrita(
                         "insumos",
                         "Insumo atualizado com sucesso.",
@@ -516,11 +578,18 @@ def _render_aba_fornecedores(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
-        st.info("Nenhum fornecedor encontrado para o filtro informado.")
+        st.info(
+            "Nenhum fornecedor encontrado para o filtro informado.",
+            icon=":material/search_off:",
+        )
 
-    with st.expander("➕ Novo Fornecedor", expanded=False):
+    with st.expander("Novo Fornecedor", expanded=False, icon=":material/storefront:"):
         with st.form("form_criar_fornecedor"):
             c1, c2 = st.columns([2, 1])
             nome_fantasia = c1.text_input("Nome Fantasia *")
@@ -530,7 +599,9 @@ def _render_aba_fornecedores(usuario: dict[str, Any]) -> None:
             telefone = c3.text_input("Telefone", placeholder="(81) 3000-0000")
             categoria = c4.text_input("Categoria", placeholder="Ex.: Papelaria, Informática")
 
-            if st.form_submit_button("Cadastrar Fornecedor", type="primary"):
+            if st.form_submit_button(
+                "Cadastrar Fornecedor", type="primary", icon=":material/check:"
+            ):
                 _executar_escrita(
                     "fornecedores",
                     "Fornecedor cadastrado com sucesso.",
@@ -544,7 +615,9 @@ def _render_aba_fornecedores(usuario: dict[str, Any]) -> None:
                 )
 
     if registros:
-        with st.expander("✏️ Editar ou Ativar/Inativar Fornecedor", expanded=False):
+        with st.expander(
+            "Editar ou Ativar/Inativar Fornecedor", expanded=False, icon=":material/edit:"
+        ):
             opcoes = {str(r["id"]): r for r in registros}
             sel_id = st.selectbox(
                 "Selecione o fornecedor",
@@ -566,7 +639,9 @@ def _render_aba_fornecedores(usuario: dict[str, Any]) -> None:
                 tel_edit = c3.text_input("Telefone", value=atual["telefone"] or "")
                 cat_edit = c4.text_input("Categoria", value=atual["categoria"] or "")
 
-                if st.form_submit_button("Salvar Alterações do Fornecedor"):
+                if st.form_submit_button(
+                    "Salvar Alterações do Fornecedor", icon=":material/save:"
+                ):
                     _executar_escrita(
                         "fornecedores",
                         "Fornecedor atualizado com sucesso.",
@@ -604,101 +679,127 @@ def _render_kit_materiais(
     servico_id_str = str(servico["id"])
     materiais_atuais = _carregar_materiais_servico(servico_id_str)
 
-    st.markdown(f"#### Kit de Materiais — {servico['nome']}")
-    if materiais_atuais:
-        st.dataframe(
-            [
-                {
-                    "Insumo": m["insumo_nome"],
-                    "Unidade": m["unidade_medida"],
-                    "Quantidade Padrão": f"{m['quantidade_padrao']:.2f}",
-                    "Status do Insumo": "Ativo" if m["insumo_ativo"] else "Inativo",
-                }
-                for m in materiais_atuais
-            ],
-            width="stretch",
-            hide_index=True,
+    with st.container(border=True):
+        ticket_est = Decimal(str(servico["valor_honorario_padrao"])) + Decimal(
+            str(servico["valor_taxa_detran_estimada"])
         )
-        if any(not m["insumo_ativo"] for m in materiais_atuais):
-            st.warning(
-                "Há insumo(s) inativo(s) neste kit. Ao salvar alterações, "
-                "apenas insumos ativos poderão permanecer."
-            )
-    else:
-        st.info("Este serviço não possui insumos vinculados ao kit.")
-
-    if not eh_admin:
-        return
-
-    insumos_ativos = _carregar_insumos(True, "")
-    mapa_atuais = {m["insumo_id"]: m["quantidade_padrao"] for m in materiais_atuais}
-    linhas_editor = [
-        {
-            "insumo_id": str(ins["id"]),
-            "Usar": ins["id"] in mapa_atuais,
-            "Insumo": ins["nome"],
-            "Unidade": ins["unidade_medida"],
-            "Quantidade": float(mapa_atuais.get(ins["id"], Decimal("1.00"))),
-        }
-        for ins in insumos_ativos
-    ]
-    if not linhas_editor:
-        st.warning("Cadastre ao menos um insumo ativo para configurar o kit do serviço.")
-        if materiais_atuais and st.button(
-            "Limpar Kit de Materiais", key=f"btn_limpar_kit_{servico_id_str}"
-        ):
-            _executar_escrita(
-                "catalogo",
-                "Kit de materiais limpo com sucesso.",
-                lambda: cadastros_service.definir_materiais_servico(
-                    servico["id"],
-                    [],
-                    usuario_id=usuario["id"],
-                ),
-            )
-        return
-
-    chave_versao = f"_kit_ver_{servico_id_str}"
-    versao_kit = int(st.session_state.get(chave_versao, 0))
-
-    with st.form(f"form_kit_servico_{servico_id_str}"):
-        editado = st.data_editor(
-            linhas_editor,
-            hide_index=True,
-            width="stretch",
-            column_order=("Usar", "Insumo", "Unidade", "Quantidade"),
-            disabled=("Insumo", "Unidade"),
-            column_config={
-                "Usar": st.column_config.CheckboxColumn("No Kit?"),
-                "Quantidade": st.column_config.NumberColumn(
-                    "Quantidade Padrão", min_value=0.01, step=1.0, format="%.2f"
-                ),
-            },
-            key=f"editor_kit_{servico_id_str}_v{versao_kit}",
+        render_cabecalho_secao(
+            f"Kit de Materiais — {servico['nome']}",
+            (
+                f"Ticket estimado: {formatar_brl(ticket_est)} · "
+                f"SLA: {servico['sla_dias_corridos']} dia(s) · "
+                f"Vistoria: {'Obrigatória' if servico['exige_vistoria'] else 'Dispensada'}"
+            ),
+            pill=(f"{len(materiais_atuais)} item(ns) no kit", "brand"),
         )
-        if st.form_submit_button("Salvar Kit de Materiais"):
-            def _salvar_kit() -> None:
-                linhas = _extrair_linhas_editor(editado)
-                materiais_selecionados = [
-                    {
-                        "insumo_id": row["insumo_id"],
-                        "quantidade_padrao": row.get("Quantidade"),
-                    }
-                    for row in linhas
-                    if row.get("Usar")
-                ]
-                cadastros_service.definir_materiais_servico(
-                    servico["id"],
-                    materiais_selecionados,
-                    usuario_id=usuario["id"],
+        if materiais_atuais:
+            st.dataframe(
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Insumo": m["insumo_nome"],
+                            "Unidade": m["unidade_medida"],
+                            "Quantidade Padrão": f"{m['quantidade_padrao']:.2f}",
+                            "Status do Insumo": "Ativo" if m["insumo_ativo"] else "Inativo",
+                        }
+                        for m in materiais_atuais
+                    ],
+                    ("Status do Insumo",),
+                ),
+                width="stretch",
+                hide_index=True,
+            )
+            if any(not m["insumo_ativo"] for m in materiais_atuais):
+                st.warning(
+                    "Há insumo(s) inativo(s) neste kit. Ao salvar alterações, "
+                    "apenas insumos ativos poderão permanecer.",
+                    icon=":material/warning:",
                 )
-
-            _executar_escrita(
-                "catalogo",
-                "Kit de materiais atualizado com sucesso.",
-                _salvar_kit,
-                ao_sucesso=lambda: st.session_state.__setitem__(chave_versao, versao_kit + 1),
+        else:
+            st.info(
+                "Este serviço não possui insumos vinculados ao kit.",
+                icon=":material/inventory_2:",
             )
+
+        if not eh_admin:
+            return
+
+        insumos_ativos = _carregar_insumos(True, "")
+        mapa_atuais = {m["insumo_id"]: m["quantidade_padrao"] for m in materiais_atuais}
+        linhas_editor = [
+            {
+                "insumo_id": str(ins["id"]),
+                "Usar": ins["id"] in mapa_atuais,
+                "Insumo": ins["nome"],
+                "Unidade": ins["unidade_medida"],
+                "Quantidade": float(mapa_atuais.get(ins["id"], Decimal("1.00"))),
+            }
+            for ins in insumos_ativos
+        ]
+        if not linhas_editor:
+            st.warning(
+                "Cadastre ao menos um insumo ativo para configurar o kit do serviço.",
+                icon=":material/warning:",
+            )
+            if materiais_atuais and st.button(
+                "Limpar Kit de Materiais", key=f"btn_limpar_kit_{servico_id_str}"
+            ):
+                _executar_escrita(
+                    "catalogo",
+                    "Kit de materiais limpo com sucesso.",
+                    lambda: cadastros_service.definir_materiais_servico(
+                        servico["id"],
+                        [],
+                        usuario_id=usuario["id"],
+                    ),
+                )
+            return
+
+        chave_versao = f"_kit_ver_{servico_id_str}"
+        versao_kit = int(st.session_state.get(chave_versao, 0))
+
+        with st.form(f"form_kit_servico_{servico_id_str}"):
+            editado = st.data_editor(
+                linhas_editor,
+                hide_index=True,
+                width="stretch",
+                column_order=("Usar", "Insumo", "Unidade", "Quantidade"),
+                disabled=("Insumo", "Unidade"),
+                column_config={
+                    "Usar": st.column_config.CheckboxColumn("No Kit?"),
+                    "Quantidade": st.column_config.NumberColumn(
+                        "Quantidade Padrão", min_value=0.01, step=1.0, format="%.2f"
+                    ),
+                },
+                key=f"editor_kit_{servico_id_str}_v{versao_kit}",
+            )
+            if st.form_submit_button(
+                "Salvar Kit de Materiais", type="primary", icon=":material/save:"
+            ):
+                def _salvar_kit() -> None:
+                    linhas = _extrair_linhas_editor(editado)
+                    materiais_selecionados = [
+                        {
+                            "insumo_id": row["insumo_id"],
+                            "quantidade_padrao": row.get("Quantidade"),
+                        }
+                        for row in linhas
+                        if row.get("Usar")
+                    ]
+                    cadastros_service.definir_materiais_servico(
+                        servico["id"],
+                        materiais_selecionados,
+                        usuario_id=usuario["id"],
+                    )
+
+                _executar_escrita(
+                    "catalogo",
+                    "Kit de materiais atualizado com sucesso.",
+                    _salvar_kit,
+                    ao_sucesso=lambda: st.session_state.__setitem__(
+                        chave_versao, versao_kit + 1
+                    ),
+                )
 
 
 def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
@@ -706,7 +807,8 @@ def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
     if not eh_admin:
         st.info(
             "Perfil OPERADOR: visualização somente leitura. "
-            "Apenas usuários ADMIN podem criar, editar, inativar serviços ou alterar kits."
+            "Apenas usuários ADMIN podem criar, editar, inativar serviços ou alterar kits.",
+            icon=":material/lock:",
         )
 
     registros = _cabecalho_listagem(
@@ -727,12 +829,16 @@ def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
             }
             for r in registros
         ]
-        st.dataframe(linhas, width="stretch", hide_index=True)
+        st.dataframe(
+            estilizar_tabela_status(linhas, ("Status",)),
+            width="stretch",
+            hide_index=True,
+        )
     else:
-        st.info("Nenhum serviço encontrado para o filtro informado.")
+        st.info("Nenhum serviço encontrado para o filtro informado.", icon=":material/search_off:")
 
     if eh_admin:
-        with st.expander("➕ Novo Serviço no Catálogo", expanded=False):
+        with st.expander("Novo Serviço no Catálogo", expanded=False, icon=":material/post_add:"):
             with st.form("form_criar_servico"):
                 c1, c2 = st.columns([2, 3])
                 nome = c1.text_input("Nome do Serviço *")
@@ -756,7 +862,9 @@ def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
                 sla = c5.number_input("SLA (dias corridos) *", min_value=1, value=5, step=1)
                 exige_vistoria = c6.checkbox("Exige vistoria", value=True)
 
-                if st.form_submit_button("Cadastrar Serviço", type="primary"):
+                if st.form_submit_button(
+                    "Cadastrar Serviço", type="primary", icon=":material/check:"
+                ):
                     _executar_escrita(
                         "catalogo",
                         "Serviço cadastrado com sucesso.",
@@ -786,7 +894,9 @@ def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
         atual = opcoes[sel_id]
 
         if eh_admin:
-            with st.expander("✏️ Editar ou Ativar/Inativar Serviço", expanded=False):
+            with st.expander(
+                "Editar ou Ativar/Inativar Serviço", expanded=False, icon=":material/edit:"
+            ):
                 with st.form(f"form_edit_servico_{sel_id}"):
                     c1, c2 = st.columns([2, 3])
                     nome_edit = c1.text_input("Nome do Serviço *", value=atual["nome"])
@@ -817,7 +927,9 @@ def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
                         "Exige vistoria", value=bool(atual["exige_vistoria"])
                     )
 
-                    if st.form_submit_button("Salvar Alterações do Serviço"):
+                    if st.form_submit_button(
+                        "Salvar Alterações do Serviço", icon=":material/save:"
+                    ):
                         _executar_escrita(
                             "catalogo",
                             "Serviço atualizado com sucesso.",
@@ -852,9 +964,11 @@ def _render_aba_catalogo(usuario: dict[str, Any]) -> None:
 
 def render_pagina_cadastros() -> None:
     usuario = obter_usuario_sessao()
-    st.title("📇 Cadastros Base")
-    st.caption(
-        "Gestão cadastral de Clientes, Veículos, Insumos, Fornecedores e Catálogo de Serviços."
+    render_cabecalho_pagina(
+        "Cadastros Base",
+        "Gestão cadastral de Clientes, Veículos, Insumos, Fornecedores e Catálogo de Serviços.",
+        modulo="DADOS MESTRES · GOVERNANÇA CADASTRAL",
+        usuario=usuario,
     )
 
     tab_clientes, tab_veiculos, tab_insumos, tab_fornecedores, tab_catalogo = st.tabs(

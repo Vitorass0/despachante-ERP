@@ -471,6 +471,7 @@ def _mock_servicos_financeiro(
 
 def test_components_formatadores_e_badges_status():
     from src.ui.components import (
+        estilo_celula_status,
         formatar_badge_status_titulo,
         formatar_brl,
         formatar_data_hora_recife,
@@ -491,13 +492,19 @@ def test_components_formatadores_e_badges_status():
     badge_atrasado_parcial = formatar_badge_status_titulo(
         SituacaoTitulo.ABERTO, em_atraso=True, total_pago=Decimal("100.00")
     )
-    assert "ATRASADO" in badge_atrasado_parcial
-    assert "Parcial" in badge_atrasado_parcial
+    assert badge_atrasado_parcial == "ATRASADO (Parcial)"
 
-    assert "ATRASADO" in formatar_badge_status_titulo(SituacaoTitulo.ABERTO, em_atraso=True)
-    assert "ABERTO" in formatar_badge_status_titulo(SituacaoTitulo.ABERTO, em_atraso=False)
-    assert "PAGO" in formatar_badge_status_titulo(SituacaoTitulo.PAGO, em_atraso=False)
-    assert "CANCELADO" in formatar_badge_status_titulo(SituacaoTitulo.CANCELADO, em_atraso=False)
+    assert formatar_badge_status_titulo(SituacaoTitulo.ABERTO, em_atraso=True) == "ATRASADO"
+    assert formatar_badge_status_titulo(SituacaoTitulo.ABERTO, em_atraso=False) == "ABERTO"
+    assert formatar_badge_status_titulo(SituacaoTitulo.PAGO, em_atraso=False) == "PAGO"
+    assert formatar_badge_status_titulo(SituacaoTitulo.CANCELADO, em_atraso=False) == "CANCELADO"
+
+    assert "#FEE2E2" in estilo_celula_status("ATRASADO (Parcial)")
+    assert "#FEE2E2" in estilo_celula_status("CRÍTICO")
+    assert "#FEF3C7" in estilo_celula_status("ABERTO")
+    assert "#DCFCE7" in estilo_celula_status("PAGO")
+    assert "#DCFCE7" in estilo_celula_status("Normal")
+    assert "#F1F5F9" in estilo_celula_status("CANCELADO")
 
 
 def test_financeiro_ui_contas_a_receber_atraso_parcial_filtros_e_baixa(monkeypatch):
@@ -571,7 +578,7 @@ def test_financeiro_ui_contas_a_receber_atraso_parcial_filtros_e_baixa(monkeypat
     assert num_valor_pos.value == pytest.approx(100.00)
     dfs_pos = "\n".join(df.value.to_string() for df in aba_receber_pos.dataframe)
     assert "Segunda parcela" in dfs_pos
-    assert "🔴 ATRASADO (Parcial)" in dfs_pos
+    assert "ATRASADO (Parcial)" in dfs_pos
 
 
 def test_financeiro_ui_contas_a_pagar_baixa_e_erro_regra_negocio(monkeypatch):

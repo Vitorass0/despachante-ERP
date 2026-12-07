@@ -1191,3 +1191,154 @@ class TestOperacionalDetranEstoqueEDUA:
 
         with pytest.raises(EntidadeNaoEncontradaError):
             obter_ordem_servico(uuid4(), conn=db_conn)
+
+    def test_bloquear_cancelamento_venda_com_os_concluida(self, db_conn):
+        t0 = datetime(2026, 11, 20, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t1 = datetime(2026, 11, 21, 10, 0, 0, tzinfo=TZ_RECIFE)
+        t2 = datetime(2026, 11, 22, 11, 0, 0, tzinfo=TZ_RECIFE)
+        t3 = datetime(2026, 11, 23, 12, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: t3)
+
+        admin = _inserir_usuario(db_conn, perfil="ADMIN")
+        cliente = _criar_cliente_teste(db_conn, admin["id"], semente=100000901)
+        veiculo = _criar_veiculo_teste(db_conn, admin["id"])
+        servico = _criar_servico_com_kit(
+            db_conn,
+            admin["id"],
+            honorario=Decimal("150.00"),
+            taxa=Decimal("0.00"),
+            sla=5,
+            exige_vistoria=False,
+        )
+
+        venda_id = criar_orcamento(
+            cliente_id=cliente["id"],
+            papel_cliente=PapelCliente.PROPRIETARIO,
+            veiculo_id=veiculo["id"],
+            servico_id=servico["id"],
+            agenda_vaga_id=None,
+            valor_honorarios=Decimal("150.00"),
+            valor_taxas_detran=Decimal("0.00"),
+            valor_desconto=Decimal("0.00"),
+            data_vencimento_recebimento=date(2026, 11, 30),
+            usuario_id=admin["id"],
+            ocorrido_em=t0,
+            conn=db_conn,
+        )
+        os_id = contratar_venda(
+            venda_id=venda_id, usuario_id=admin["id"], ocorrido_em=t0, conn=db_conn
+        )
+
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.PROTOCOLADO_DETRAN,
+            usuario_id=admin["id"],
+            ocorrido_em=t1,
+            numero_protocolo_detran="DETRAN-CONCL-01",
+            conn=db_conn,
+        )
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.CONCLUIDO,
+            usuario_id=admin["id"],
+            ocorrido_em=t2,
+            conn=db_conn,
+        )
+
+        with pytest.raises(RegraNegocioError, match="concluída"):
+            cancelar_venda_ou_os(
+                venda_id=venda_id,
+                motivo_cancelamento=MotivoCancelamentoVenda.OUTRO,
+                usuario_id=admin["id"],
+                ocorrido_em=t3,
+                conn=db_conn,
+            )
+
+        assert obter_venda(venda_id, conn=db_conn)["status_venda"] == StatusVenda.CONTRATADO
+        assert (
+            obter_ordem_servico(os_id, conn=db_conn)["status_atual"]
+            == StatusOrdemServico.CONCLUIDO
+        )
+
+    def test_protocolar_anterior_ao_repasse_dua_rejeita_retroatividade(self, db_conn):
+        t0 = datetime(2026, 11, 20, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t1 = datetime(2026, 11, 21, 10, 0, 0, tzinfo=TZ_RECIFE)
+        t2 = datetime(2026, 11, 22, 11, 0, 0, tzinfo=TZ_RECIFE)
+        t3 = datetime(2026, 11, 23, 12, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: t3)
+
+        admin = _inserir_usuario(db_conn, perfil="ADMIN")
+        cliente = _criar_cliente_teste(db_conn, admin["id"], semente=100000902)
+        veiculo = _criar_veiculo_teste(db_conn, admin["id"])
+        servico = _criar_servico_com_kit(
+            db_conn,
+            admin["id"],
+            honorario=Decimal("200.00"),
+            taxa=Decimal("180.00"),
+            sla=5,
+            exige_vistoria=True,
+        )
+
+        venda_id = criar_orcamento(
+            cliente_id=cliente["id"],
+            papel_cliente=PapelCliente.PROPRIETARIO,
+            veiculo_id=veiculo["id"],
+            servico_id=servico["id"],
+            agenda_vaga_id=None,
+            valor_honorarios=Decimal("200.00"),
+            valor_taxas_detran=Decimal("180.00"),
+            valor_desconto=Decimal("0.00"),
+            data_vencimento_recebimento=date(2026, 11, 30),
+            usuario_id=admin["id"],
+            ocorrido_em=t0,
+            conn=db_conn,
+        )
+        os_id = contratar_venda(
+            venda_id=venda_id, usuario_id=admin["id"], ocorrido_em=t0, conn=db_conn
+        )
+
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.EM_VISTORIA,
+            usuario_id=admin["id"],
+            ocorrido_em=t1,
+            conn=db_conn,
+        )
+        registrar_repasse_dua(
+            os_id=os_id,
+            valor_dua_real=Decimal("180.00"),
+            forma_pagamento=FormaPagamento.PIX,
+            usuario_id=admin["id"],
+            ocorrido_em=t3,
+            conn=db_conn,
+        )
+
+        # Protocolo em t2 (após EM_VISTORIA em t1, porém anterior ao repasse DUA em t3) deve falhar
+        with pytest.raises(RetroatividadeInvalidaError, match="repasse"):
+            avancar_status_os(
+                os_id=os_id,
+                novo_status=StatusOrdemServico.PROTOCOLADO_DETRAN,
+                usuario_id=admin["id"],
+                ocorrido_em=t2,
+                numero_protocolo_detran="DETRAN-MONO-01",
+                conn=db_conn,
+            )
+
+        assert (
+            obter_ordem_servico(os_id, conn=db_conn)["status_atual"]
+            == StatusOrdemServico.EM_VISTORIA
+        )
+
+        # Em t3 (igual ou posterior ao repasse DUA) deve permitir protocolar
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.PROTOCOLADO_DETRAN,
+            usuario_id=admin["id"],
+            ocorrido_em=t3,
+            numero_protocolo_detran="DETRAN-MONO-01",
+            conn=db_conn,
+        )
+        assert (
+            obter_ordem_servico(os_id, conn=db_conn)["status_atual"]
+            == StatusOrdemServico.PROTOCOLADO_DETRAN
+        )

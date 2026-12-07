@@ -11,6 +11,8 @@ import streamlit as st
 from src.core.auth import resolver_usuario_logado, revalidar_usuario_sessao
 from src.core.clock import agora
 from src.core.exceptions import PermissaoNegadaError
+from src.ui.components import esc, render_pill_html
+from src.ui.styles import aplicar_tema_enterprise
 
 if TYPE_CHECKING:
     from streamlit.navigation.page import StreamlitPage
@@ -110,8 +112,21 @@ def _token_expirado() -> bool:
 
 
 def _renderizar_tela_login(auth_configurado: bool, provider: str | None) -> None:
-    st.title("🚗 ERP Despachante Detran-PE")
-    st.caption("Sistema interno de gestão operacional, estoque e financeiro.")
+    aplicar_tema_enterprise()
+    st.markdown(
+        '<div class="erp-eyebrow-row">'
+        '<span class="erp-eyebrow">DETRAN-PE · PLATAFORMA INTERNA</span>'
+        f'<div class="erp-pills-inline">'
+        f'{render_pill_html("Acesso Restrito SSO", "brand")}'
+        f'{render_pill_html("America/Recife", "neutral")}'
+        f"</div></div>",
+        unsafe_allow_html=True,
+    )
+    st.title("ERP Despachante Detran-PE")
+    st.caption(
+        "Plataforma corporativa de atendimento documental, esteira Detran-PE, "
+        "controle de estoque e conciliação financeira."
+    )
     st.divider()
 
     if not auth_configurado:
@@ -123,16 +138,29 @@ def _renderizar_tela_login(auth_configurado: bool, provider: str | None) -> None
         st.caption(f"Diagnóstico: {_diagnosticar_auth_nao_configurado()}")
         st.stop()
 
-    col_info, _ = st.columns([2, 1])
+    col_info, col_esc = st.columns([1.2, 1])
     with col_info:
         st.info("Faça login com sua conta Google autorizada para acessar o sistema.")
-        if st.button("Entrar com Google", type="primary"):
+        if st.button("Entrar com Google", type="primary", icon=":material/login:"):
             _disparar_login_google(provider)
+    with col_esc:
+        st.markdown(
+            '<div class="erp-auth-panel">'
+            '<div class="erp-eyebrow">GOVERNANÇA OPERACIONAL</div>'
+            '<ul class="erp-auth-list">'
+            "<li>Controle de SLA e protocolo na esteira Detran-PE</li>"
+            "<li>Separação estrita entre Honorários e Repasses DUA</li>"
+            "<li>Ledger auditável de estoque e baixas financeiras</li>"
+            "</ul>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
     st.stop()
 
 
 def _renderizar_acesso_negado(email: str, motivo: str) -> None:
-    st.title("🚫 Acesso negado")
+    aplicar_tema_enterprise()
+    st.title("Acesso negado")
     st.error(motivo)
     if email:
         st.caption(f"Conta autenticada no Google: `{email}`")
@@ -140,7 +168,7 @@ def _renderizar_acesso_negado(email: str, motivo: str) -> None:
         "Se você precisa de acesso ao ERP, solicite ao administrador o cadastro "
         "do seu e-mail na tabela `usuarios`."
     )
-    if st.button("Sair / Trocar conta", type="primary"):
+    if st.button("Sair / Trocar conta", type="primary", icon=":material/logout:"):
         st.session_state.pop("usuario_autenticado", None)
         st.logout()
     st.stop()
@@ -214,23 +242,43 @@ def _construir_navegacao() -> StreamlitPage:
             st.Page(
                 "src/ui/pages/01_visao_geral.py",
                 title="Visão Geral",
-                icon="📊",
+                icon=":material/dashboard:",
                 default=True,
             ),
         ],
         "Operação e Cadastros": [
-            st.Page("src/ui/pages/02_cadastros.py", title="Cadastros", icon="📇"),
-            st.Page("src/ui/pages/03_compras.py", title="Compras", icon="🛒"),
-            st.Page("src/ui/pages/04_estoque.py", title="Estoque", icon="📦"),
-            st.Page("src/ui/pages/05_vendas_agenda.py", title="Vendas e Agenda", icon="📅"),
+            st.Page(
+                "src/ui/pages/02_cadastros.py",
+                title="Cadastros",
+                icon=":material/badge:",
+            ),
+            st.Page(
+                "src/ui/pages/03_compras.py",
+                title="Compras",
+                icon=":material/shopping_cart:",
+            ),
+            st.Page(
+                "src/ui/pages/04_estoque.py",
+                title="Estoque",
+                icon=":material/inventory_2:",
+            ),
+            st.Page(
+                "src/ui/pages/05_vendas_agenda.py",
+                title="Vendas e Agenda",
+                icon=":material/calendar_month:",
+            ),
             st.Page(
                 "src/ui/pages/06_operacional_detran.py",
                 title="Operacional Detran-PE",
-                icon="🏛️",
+                icon=":material/account_balance:",
             ),
         ],
         "Gestão": [
-            st.Page("src/ui/pages/07_financeiro.py", title="Financeiro", icon="💰"),
+            st.Page(
+                "src/ui/pages/07_financeiro.py",
+                title="Financeiro",
+                icon=":material/account_balance_wallet:",
+            ),
         ],
     }
     return st.navigation(paginas)
@@ -239,16 +287,31 @@ def _construir_navegacao() -> StreamlitPage:
 def main() -> None:
     st.set_page_config(
         page_title="ERP Despachante Detran-PE",
-        page_icon="🚗",
+        page_icon=":material/directions_car:",
         layout="wide",
+        initial_sidebar_state="expanded",
     )
+    aplicar_tema_enterprise()
     usuario = _autenticar_sessao()
 
     with st.sidebar:
-        st.markdown("### Sessão Ativa")
-        st.write(f"**{usuario['nome']}**")
-        st.caption(f"{usuario['email']} · Perfil: `{usuario['perfil']}`")
-        if st.button("Sair"):
+        perfil = str(usuario.get("perfil") or "")
+        var_perfil = "brand" if perfil == "ADMIN" else "neutral"
+        st.markdown(
+            '<div class="erp-brand-box">'
+            '<div class="erp-brand-kicker">DETRAN-PE · RECIFE</div>'
+            '<div class="erp-brand-title">ERP Despachante</div>'
+            "</div>"
+            '<div class="erp-user-box">'
+            '<div class="erp-user-top">'
+            f'<span class="erp-user-name">{esc(usuario.get("nome"))}</span>'
+            f"{render_pill_html(perfil, var_perfil)}"
+            "</div>"
+            f'<div class="erp-user-email">{esc(usuario.get("email"))}</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        if st.button("Sair", icon=":material/logout:", width="stretch"):
             st.session_state.pop("usuario_autenticado", None)
             st.logout()
             st.stop()

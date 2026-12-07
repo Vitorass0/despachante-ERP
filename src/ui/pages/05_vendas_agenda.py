@@ -21,6 +21,8 @@ from src.ui.components import (
     ROTULOS_STATUS_OS,
     ROTULOS_STATUS_VENDA,
     ROTULOS_TURNO,
+    esc,
+    estilizar_tabela_status,
     executar_escrita_ui,
     exibir_flash_sucesso,
     formatar_brl,
@@ -29,6 +31,11 @@ from src.ui.components import (
     formatar_data_hora_recife,
     formatar_placa,
     obter_usuario_sessao,
+    render_cabecalho_pagina,
+    render_cabecalho_secao,
+    render_kv_card,
+    render_pill_html,
+    render_selo_selecao,
 )
 
 _DIAS_SEMANA = ("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
@@ -113,23 +120,49 @@ def _formatar_opcao_venda(venda: dict[str, Any]) -> str:
 
 def _render_grade_semanal_agenda(inicio_semana: date, vagas_semana: list[dict[str, Any]]) -> None:
     """Renderiza a grade semanal (segunda a domingo) com vagas livres e ocupadas por turno."""
+    hoje_recife = agora().date()
     mapa_semana = {(v["data_atendimento"], v["turno"]): v for v in vagas_semana}
     colunas = st.columns(7)
 
     for idx, col in enumerate(colunas):
         dia = inicio_semana + timedelta(days=idx)
+        eh_hoje = dia == hoje_recife
         with col, st.container(border=True):
-            st.markdown(f"**{_DIAS_SEMANA[idx]} {dia.strftime('%d/%m')}**")
+            selo_hoje = render_pill_html("HOJE", "brand") if eh_hoje else ""
+            turnos_html: list[str] = []
             for turno in (TurnoAgenda.MANHA.value, TurnoAgenda.TARDE.value):
                 rotulo_turno = ROTULOS_TURNO.get(turno, turno)
                 vaga = mapa_semana.get((dia, turno))
                 if vaga is None:
-                    st.caption(f"{rotulo_turno}: Sem vaga")
+                    turnos_html.append(
+                        f'<div class="erp-shift-box">'
+                        f"<strong>{esc(rotulo_turno)}</strong><br>"
+                        f'<span style="color:#64748B;">Sem vaga</span>'
+                        f"</div>"
+                    )
                     continue
                 livres = _vagas_livres(vaga)
                 ocupadas = int(vaga["vagas_ocupadas"])
                 capacidade = int(vaga["capacidade_maxima"])
-                st.markdown(f"**{rotulo_turno}**: {livres} livre(s) ({ocupadas}/{capacidade})")
+                classe_turno = (
+                    "erp-shift-full"
+                    if livres <= 0
+                    else ("erp-shift-warn" if livres == 1 else "erp-shift-ok")
+                )
+                turnos_html.append(
+                    f'<div class="erp-shift-box {classe_turno}">'
+                    f"<strong>{esc(rotulo_turno)}</strong>: {livres} livre(s)<br>"
+                    f'<span style="color:#475569;">Ocupação: {ocupadas}/{capacidade}</span>'
+                    f"</div>"
+                )
+            st.markdown(
+                f'<div class="erp-day-title">'
+                f"<span>{_DIAS_SEMANA[idx]} {dia.strftime('%d/%m')}</span>"
+                f"{selo_hoje}"
+                f"</div>"
+                f'{"".join(turnos_html)}',
+                unsafe_allow_html=True,
+            )
 
 
 def _render_aba_agenda(usuario: dict[str, Any]) -> None:
@@ -137,18 +170,20 @@ def _render_aba_agenda(usuario: dict[str, Any]) -> None:
     exibir_flash_sucesso("vendas_agenda")
     hoje_recife = agora().date()
 
-    st.markdown("### Capacidade Semanal da Agenda")
-    data_ref = st.date_input(
+    c_dt_ref, c_sem_info = st.columns([1.2, 2.8])
+    data_ref = c_dt_ref.date_input(
         "Data de referência da semana",
         value=hoje_recife,
         key="agenda_data_referencia",
     )
     inicio_semana = data_ref - timedelta(days=data_ref.weekday())
     fim_semana = inicio_semana + timedelta(days=6)
-    st.caption(
-        f"Semana de {formatar_data_br(inicio_semana)} a {formatar_data_br(fim_semana)} "
-        "(Segunda a Domingo)"
-    )
+    with c_sem_info:
+        render_cabecalho_secao(
+            "Mapa Semanal de Capacidade por Turno",
+            f"Semana de {formatar_data_br(inicio_semana)} a {formatar_data_br(fim_semana)} "
+            "(Segunda a Domingo)",
+        )
 
     vagas_periodo = _carregar_vagas(inicio_semana, fim_semana, False)
     vagas_semana = [
@@ -162,77 +197,101 @@ def _render_aba_agenda(usuario: dict[str, Any]) -> None:
     m1, m2, m3 = st.columns(3)
     m1.metric("Capacidade da Semana", cap_total)
     m2.metric("Vagas Ocupadas", ocup_total)
-    m3.metric("Vagas Livres", livres_total)
+    m3.metric(
+        "Vagas Livres",
+        livres_total,
+        delta="Disponível" if livres_total > 0 else "Lotada",
+        delta_color="normal" if livres_total > 0 else "inverse",
+        delta_arrow="off",
+    )
 
     _render_grade_semanal_agenda(inicio_semana, vagas_semana)
 
-    st.divider()
-    st.markdown("### Vagas Cadastradas")
-    apenas_semana = st.checkbox(
-        "Filtrar tabela pela semana selecionada",
-        value=False,
-        key="agenda_tabela_apenas_semana",
-    )
-    vagas_tabela = vagas_semana if apenas_semana else _carregar_vagas(None, None, False)
-
-    if vagas_tabela:
-        st.dataframe(
-            [
-                {
-                    "Data": formatar_data_br(v["data_atendimento"]),
-                    "Dia": _DIAS_SEMANA[v["data_atendimento"].weekday()],
-                    "Turno": ROTULOS_TURNO.get(v["turno"], v["turno"]),
-                    "Capacidade": int(v["capacidade_maxima"]),
-                    "Ocupadas": int(v["vagas_ocupadas"]),
-                    "Livres": _vagas_livres(v),
-                    "Situação": "Disponível" if _vagas_livres(v) > 0 else "Esgotada",
-                }
-                for v in vagas_tabela
-            ],
-            width="stretch",
-            hide_index=True,
+    with st.container(border=True):
+        render_cabecalho_secao(
+            "Grade Completa de Vagas Cadastradas",
+            "Visão tabular de ocupação e saldo disponível para agendamento.",
         )
-    else:
-        st.info("Nenhuma vaga cadastrada na agenda para o período selecionado.")
-
-    st.divider()
-    st.markdown("### Cadastro e Ajuste de Capacidade")
-    if usuario["perfil"] != PerfilUsuario.ADMIN:
-        st.info("O cadastro e o ajuste de capacidade de vagas na agenda exigem perfil ADMIN.")
-        return
-
-    with st.form("form_vaga_agenda"):
-        c1, c2, c3 = st.columns(3)
-        data_atendimento = c1.date_input(
-            "Data de atendimento *",
-            value=hoje_recife,
-            key="vaga_data_atendimento",
+        apenas_semana = st.checkbox(
+            "Filtrar tabela pela semana selecionada",
+            value=False,
+            key="agenda_tabela_apenas_semana",
         )
-        turno = c2.selectbox(
-            "Turno *",
-            options=[TurnoAgenda.MANHA.value, TurnoAgenda.TARDE.value],
-            format_func=lambda t: ROTULOS_TURNO.get(t, t),
-            key="vaga_turno",
-        )
-        capacidade_maxima = c3.number_input(
-            "Capacidade máxima *",
-            min_value=1,
-            value=5,
-            step=1,
-            key="vaga_capacidade_maxima",
-        )
+        vagas_tabela = vagas_semana if apenas_semana else _carregar_vagas(None, None, False)
 
-        if st.form_submit_button("Salvar Capacidade da Vaga", type="primary"):
-            executar_escrita_ui(
-                "vendas_agenda",
-                "Capacidade da vaga salva com sucesso.",
-                lambda: vendas_service.criar_ou_atualizar_vaga(
-                    data_atendimento=data_atendimento,
-                    turno=turno,
-                    capacidade_maxima=int(capacidade_maxima),
-                    usuario_id=usuario["id"],
+        if vagas_tabela:
+            st.dataframe(
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Data": formatar_data_br(v["data_atendimento"]),
+                            "Dia": _DIAS_SEMANA[v["data_atendimento"].weekday()],
+                            "Turno": ROTULOS_TURNO.get(v["turno"], v["turno"]),
+                            "Capacidade": int(v["capacidade_maxima"]),
+                            "Ocupadas": int(v["vagas_ocupadas"]),
+                            "Livres": _vagas_livres(v),
+                            "Situação": "Disponível" if _vagas_livres(v) > 0 else "Esgotada",
+                        }
+                        for v in vagas_tabela
+                    ],
+                    ("Situação",),
                 ),
+                width="stretch",
+                hide_index=True,
             )
+        else:
+            st.info(
+                "Nenhuma vaga cadastrada na agenda para o período selecionado.",
+                icon=":material/event_busy:",
+            )
+
+    with st.container(border=True):
+        render_cabecalho_secao(
+            "Cadastro e Ajuste de Capacidade",
+            "Planejamento operacional de vagas de atendimento por data e turno.",
+            pill=("Exclusivo ADMIN", "brand"),
+        )
+        if usuario["perfil"] != PerfilUsuario.ADMIN:
+            st.info(
+                "O cadastro e o ajuste de capacidade de vagas na agenda exigem perfil ADMIN.",
+                icon=":material/lock:",
+            )
+            return
+
+        with st.form("form_vaga_agenda"):
+            c1, c2, c3 = st.columns(3)
+            data_atendimento = c1.date_input(
+                "Data de atendimento *",
+                value=hoje_recife,
+                key="vaga_data_atendimento",
+            )
+            turno = c2.selectbox(
+                "Turno *",
+                options=[TurnoAgenda.MANHA.value, TurnoAgenda.TARDE.value],
+                format_func=lambda t: ROTULOS_TURNO.get(t, t),
+                key="vaga_turno",
+            )
+            capacidade_maxima = c3.number_input(
+                "Capacidade máxima *",
+                min_value=1,
+                value=5,
+                step=1,
+                key="vaga_capacidade_maxima",
+            )
+
+            if st.form_submit_button(
+                "Salvar Capacidade da Vaga", type="primary", icon=":material/save:"
+            ):
+                executar_escrita_ui(
+                    "vendas_agenda",
+                    "Capacidade da vaga salva com sucesso.",
+                    lambda: vendas_service.criar_ou_atualizar_vaga(
+                        data_atendimento=data_atendimento,
+                        turno=turno,
+                        capacidade_maxima=int(capacidade_maxima),
+                        usuario_id=usuario["id"],
+                    ),
+                )
 
 
 def _render_novo_orcamento(usuario: dict[str, Any], hoje_recife: date) -> None:
@@ -246,11 +305,12 @@ def _render_novo_orcamento(usuario: dict[str, Any], hoje_recife: date) -> None:
     veiculos = _carregar_veiculos_ativos()
     servicos = _carregar_servicos_ativos()
 
-    with st.expander("➕ Novo Orçamento", expanded=True):
+    with st.expander("Novo Orçamento (Simulador de Balcão)", expanded=True, icon=":material/add:"):
         if not clientes or not veiculos or not servicos:
             st.warning(
                 "Para criar orçamentos, cadastre ao menos um cliente, um veículo e um serviço "
-                "ativos no módulo Cadastros."
+                "ativos no módulo Cadastros.",
+                icon=":material/warning:",
             )
             return
 
@@ -332,6 +392,20 @@ def _render_novo_orcamento(usuario: dict[str, Any], hoje_recife: date) -> None:
             key="orc_vaga_id",
         )
 
+        srv_atual = servicos_map[sel_servico_id]
+        pills_srv = [
+            render_pill_html(f"SLA catálogo: {srv_atual['sla_dias_corridos']} dia(s)", "brand"),
+            render_pill_html(
+                "Exige vistoria" if srv_atual["exige_vistoria"] else "Sem vistoria",
+                "warn" if srv_atual["exige_vistoria"] else "neutral",
+            ),
+        ]
+        st.markdown(
+            f'<div class="erp-pills-inline" style="margin:0.1rem 0 0.5rem 0;">'
+            f'{"".join(pills_srv)}</div>',
+            unsafe_allow_html=True,
+        )
+
         c_hon, c_tax, c_desc, c_dt_orc, c_dt_venc = st.columns(5)
         valor_honorarios = c_hon.number_input(
             "Honorários (R$) *",
@@ -377,9 +451,17 @@ def _render_novo_orcamento(usuario: dict[str, Any], hoje_recife: date) -> None:
         m3.metric("Valor Líquido do Orçamento", formatar_brl(valor_liquido))
 
         if desc_dec > hon_dec:
-            st.warning("O desconto não pode ultrapassar o valor dos honorários.")
+            st.warning(
+                "O desconto não pode ultrapassar o valor dos honorários.",
+                icon=":material/warning:",
+            )
 
-        if st.button("Criar Orçamento", type="primary", key="btn_criar_orcamento"):
+        if st.button(
+            "Criar Orçamento",
+            type="primary",
+            icon=":material/request_quote:",
+            key="btn_criar_orcamento",
+        ):
             executar_escrita_ui(
                 "vendas_orcamentos",
                 "Orçamento criado com sucesso.",
@@ -404,12 +486,17 @@ def _render_comprovante_venda(detalhe: dict[str, Any]) -> None:
     """Exibe o Resumo / Comprovante do Contrato para a venda ou orçamento selecionado."""
     status_venda = detalhe["status_venda"]
     status_rotulo = ROTULOS_STATUS_VENDA.get(status_venda, status_venda)
+    var_status = (
+        "ok"
+        if status_venda == StatusVenda.CONTRATADO
+        else ("warn" if status_venda == StatusVenda.ORCAMENTO else "neutral")
+    )
 
     with st.container(border=True):
-        st.markdown(f"#### Resumo / Comprovante do Contrato — #{detalhe['codigo_venda']}")
-        st.markdown(
-            f"**Código:** #{detalhe['codigo_venda']} | **Status:** {status_rotulo} | "
-            f"**Emitido em:** {formatar_data_hora_recife(detalhe['ocorrido_em'])}"
+        render_cabecalho_secao(
+            f"Resumo / Comprovante do Contrato — #{detalhe['codigo_venda']}",
+            f"Emitido em {formatar_data_hora_recife(detalhe['ocorrido_em'])}",
+            pill=(status_rotulo, var_status),
         )
         if detalhe.get("contratado_em"):
             st.caption(
@@ -429,33 +516,41 @@ def _render_comprovante_venda(detalhe: dict[str, Any]) -> None:
             papel_rot = ROTULOS_PAPEL_CLIENTE.get(
                 detalhe["papel_cliente"], detalhe["papel_cliente"]
             )
-            st.markdown(
-                f"**Cliente**\n\n"
-                f"{detalhe['cliente_nome']}\n\n"
-                f"CPF/CNPJ: {formatar_cpf_cnpj(detalhe.get('cliente_cpf_cnpj'))}\n\n"
-                f"Telefone: {detalhe.get('cliente_telefone') or '—'}\n\n"
-                f"Papel: {papel_rot}"
+            render_kv_card(
+                "Cliente",
+                [
+                    ("Nome / Razão", detalhe["cliente_nome"], False),
+                    ("CPF/CNPJ", formatar_cpf_cnpj(detalhe.get("cliente_cpf_cnpj")), True),
+                    ("Telefone", detalhe.get("cliente_telefone") or "—", False),
+                    ("Papel", papel_rot, False),
+                ],
             )
         with c_vei:
-            st.markdown(
-                f"**Veículo**\n\n"
-                f"{detalhe['veiculo_marca_modelo']}\n\n"
-                f"Placa: {formatar_placa(detalhe.get('veiculo_placa'))}\n\n"
-                f"Chassi: {detalhe['veiculo_chassi']}\n\n"
-                f"Renavam: {detalhe.get('veiculo_renavam') or '—'}"
+            render_kv_card(
+                "Veículo",
+                [
+                    ("Modelo", detalhe["veiculo_marca_modelo"], False),
+                    ("Placa", formatar_placa(detalhe.get("veiculo_placa")), True),
+                    ("Chassi", detalhe["veiculo_chassi"], True),
+                    ("Renavam", detalhe.get("veiculo_renavam") or "—", True),
+                ],
             )
         with c_srv:
             vistoria_txt = "Sim" if detalhe.get("servico_exige_vistoria") else "Não"
             agend_txt = _formatar_agendamento(
                 detalhe.get("agenda_data"), detalhe.get("agenda_turno")
             )
-            st.markdown(
-                f"**Serviço e Agendamento**\n\n"
-                f"Serviço: {detalhe['servico_nome']}\n\n"
-                f"SLA: {detalhe['servico_sla_dias']} dia(s) corrido(s) | "
-                f"Vistoria: {vistoria_txt}\n\n"
-                f"Agendamento: {agend_txt}\n\n"
-                f"Vencimento: {formatar_data_br(detalhe['data_vencimento_recebimento'])}"
+            sla_vist = (
+                f"{detalhe['servico_sla_dias']} dia(s) corrido(s) · Vistoria: {vistoria_txt}"
+            )
+            render_kv_card(
+                "Serviço e Agendamento",
+                [
+                    ("Serviço", detalhe["servico_nome"], False),
+                    ("SLA / Vistoria", sla_vist, False),
+                    ("Agendamento", agend_txt, False),
+                    ("Vencimento", formatar_data_br(detalhe["data_vencimento_recebimento"]), False),
+                ],
             )
 
         hon = _quantizar_moeda(detalhe["valor_honorarios"])
@@ -492,20 +587,25 @@ def _render_comprovante_venda(detalhe: dict[str, Any]) -> None:
         if titulos:
             st.markdown("**Títulos Financeiros Vinculados**")
             st.dataframe(
-                [
-                    {
-                        "Descrição": t["descricao"],
-                        "Tipo": t["tipo"],
-                        "Vencimento": formatar_data_br(t["data_vencimento"]),
-                        "Valor": formatar_brl(t["valor_original"]),
-                        "Pago": formatar_brl(t["total_pago"]),
-                        "Saldo": formatar_brl(t["saldo_aberto"]),
-                        "Situação": (
-                            f"{t['situacao']} (Em atraso)" if t.get("em_atraso") else t["situacao"]
-                        ),
-                    }
-                    for t in titulos
-                ],
+                estilizar_tabela_status(
+                    [
+                        {
+                            "Descrição": t["descricao"],
+                            "Tipo": t["tipo"],
+                            "Vencimento": formatar_data_br(t["data_vencimento"]),
+                            "Valor": formatar_brl(t["valor_original"]),
+                            "Pago": formatar_brl(t["total_pago"]),
+                            "Saldo": formatar_brl(t["saldo_aberto"]),
+                            "Situação": (
+                                f"{t['situacao']} (Em atraso)"
+                                if t.get("em_atraso")
+                                else t["situacao"]
+                            ),
+                        }
+                        for t in titulos
+                    ],
+                    ("Situação",),
+                ),
                 width="stretch",
                 hide_index=True,
             )
@@ -523,15 +623,25 @@ def _render_acoes_venda(
     status_venda = detalhe["status_venda"]
 
     if status_venda == StatusVenda.ORCAMENTO:
-        with st.container(border=True):
-            st.markdown("##### Contratar Orçamento")
-            c_dt_c, c_btn_c = st.columns([1, 2])
-            data_contratacao = c_dt_c.date_input(
+        col_cont, col_canc = st.columns(2)
+        with col_cont, st.container(border=True):
+            render_cabecalho_secao(
+                "Contratar Orçamento",
+                "Efetiva o contrato, abre Ordem de Serviço e gera títulos financeiros.",
+                pill=("Conversão", "ok"),
+            )
+            data_contratacao = st.date_input(
                 "Data da contratação",
                 value=hoje_recife,
                 key=f"data_contratacao_{sel_venda_id}",
             )
-            if c_btn_c.button("Contratar", type="primary", key=f"btn_contratar_{sel_venda_id}"):
+            if st.button(
+                "Contratar",
+                type="primary",
+                icon=":material/verified:",
+                width="stretch",
+                key=f"btn_contratar_{sel_venda_id}",
+            ):
                 executar_escrita_ui(
                     "vendas_gestao",
                     "Venda contratada com sucesso! OS aberta e títulos financeiros gerados.",
@@ -541,41 +651,78 @@ def _render_acoes_venda(
                         ocorrido_em=combinar_data_ui(data_contratacao),
                     ),
                 )
+        with col_canc, st.container(border=True):
+            render_cabecalho_secao(
+                "Cancelar Orçamento",
+                "Encerra a cotação registrando o motivo comercial do cancelamento.",
+                pill=("Encerramento", "neutral"),
+            )
+            with st.form(f"form_cancelar_venda_{sel_venda_id}"):
+                c_mot, c_dt_canc = st.columns([2, 1])
+                motivo_canc = c_mot.selectbox(
+                    "Motivo do cancelamento *",
+                    options=[m.value for m in MotivoCancelamentoVenda],
+                    format_func=lambda m: ROTULOS_MOTIVO_CANCELAMENTO.get(m, m),
+                    key=f"motivo_canc_{sel_venda_id}",
+                )
+                data_canc = c_dt_canc.date_input(
+                    "Data do cancelamento",
+                    value=hoje_recife,
+                    key=f"data_canc_{sel_venda_id}",
+                )
+                if st.form_submit_button("Cancelar", icon=":material/cancel:"):
+                    executar_escrita_ui(
+                        "vendas_gestao",
+                        "Venda/orçamento cancelada com sucesso.",
+                        lambda: vendas_service.cancelar_venda_ou_os(
+                            venda_id=sel_venda_id,
+                            motivo_cancelamento=motivo_canc,
+                            usuario_id=usuario["id"],
+                            ocorrido_em=combinar_data_ui(data_canc),
+                        ),
+                    )
+        return
 
-    if status_venda in (StatusVenda.ORCAMENTO, StatusVenda.CONTRATADO):
+    if status_venda == StatusVenda.CONTRATADO:
         total_baixas = Decimal(str(detalhe.get("total_baixas_vinculadas") or "0.00"))
-        if status_venda == StatusVenda.CONTRATADO and total_baixas > Decimal("0.00"):
+        if total_baixas > Decimal("0.00"):
             st.warning(
                 f"Atenção: esta venda contratada já possui baixas financeiras vinculadas "
                 f"({formatar_brl(total_baixas)}) e não pode ser cancelada enquanto houver "
-                "recebimento ou repasse pago."
+                "recebimento ou repasse pago.",
+                icon=":material/warning:",
             )
 
-        with st.form(f"form_cancelar_venda_{sel_venda_id}"):
-            st.markdown("##### Cancelar Orçamento / Venda")
-            c_mot, c_dt_canc = st.columns([2, 1])
-            motivo_canc = c_mot.selectbox(
-                "Motivo do cancelamento *",
-                options=[m.value for m in MotivoCancelamentoVenda],
-                format_func=lambda m: ROTULOS_MOTIVO_CANCELAMENTO.get(m, m),
-                key=f"motivo_canc_{sel_venda_id}",
+        with st.container(border=True):
+            render_cabecalho_secao(
+                "Cancelar Contrato / Ordem de Serviço",
+                "Cancela o contrato, libera eventual vaga futura e estorna títulos em aberto.",
+                pill=("Operação crítica", "err"),
             )
-            data_canc = c_dt_canc.date_input(
-                "Data do cancelamento",
-                value=hoje_recife,
-                key=f"data_canc_{sel_venda_id}",
-            )
-            if st.form_submit_button("Cancelar"):
-                executar_escrita_ui(
-                    "vendas_gestao",
-                    "Venda/orçamento cancelada com sucesso.",
-                    lambda: vendas_service.cancelar_venda_ou_os(
-                        venda_id=sel_venda_id,
-                        motivo_cancelamento=motivo_canc,
-                        usuario_id=usuario["id"],
-                        ocorrido_em=combinar_data_ui(data_canc),
-                    ),
+            with st.form(f"form_cancelar_venda_{sel_venda_id}"):
+                c_mot, c_dt_canc = st.columns([2, 1])
+                motivo_canc = c_mot.selectbox(
+                    "Motivo do cancelamento *",
+                    options=[m.value for m in MotivoCancelamentoVenda],
+                    format_func=lambda m: ROTULOS_MOTIVO_CANCELAMENTO.get(m, m),
+                    key=f"motivo_canc_{sel_venda_id}",
                 )
+                data_canc = c_dt_canc.date_input(
+                    "Data do cancelamento",
+                    value=hoje_recife,
+                    key=f"data_canc_{sel_venda_id}",
+                )
+                if st.form_submit_button("Cancelar", icon=":material/cancel:"):
+                    executar_escrita_ui(
+                        "vendas_gestao",
+                        "Venda/orçamento cancelada com sucesso.",
+                        lambda: vendas_service.cancelar_venda_ou_os(
+                            venda_id=sel_venda_id,
+                            motivo_cancelamento=motivo_canc,
+                            usuario_id=usuario["id"],
+                            ocorrido_em=combinar_data_ui(data_canc),
+                        ),
+                    )
 
 
 def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
@@ -585,9 +732,11 @@ def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
 
     _render_novo_orcamento(usuario, hoje_recife)
 
-    st.divider()
     exibir_flash_sucesso("vendas_gestao")
-    st.markdown("### Orçamentos e Contratos")
+    render_cabecalho_secao(
+        "Carteira de Orçamentos e Contratos",
+        "Pesquise cotações e contratos emitidos para inspeção de dossiê, contratação ou estorno.",
+    )
 
     cf1, cf2 = st.columns([1, 2])
     filtro_status = cf1.selectbox(
@@ -611,31 +760,37 @@ def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
     vendas = _carregar_vendas(status_arg, busca_arg)
 
     if not vendas:
-        st.info("Nenhum orçamento ou contrato encontrado para os filtros informados.")
+        st.info(
+            "Nenhum orçamento ou contrato encontrado para os filtros informados.",
+            icon=":material/search_off:",
+        )
         return
 
     st.dataframe(
-        [
-            {
-                "Código": f"#{v['codigo_venda']}",
-                "Data": formatar_data_hora_recife(v["ocorrido_em"]),
-                "Status": ROTULOS_STATUS_VENDA.get(v["status_venda"], v["status_venda"]),
-                "Cliente": v["cliente_nome"],
-                "Papel": ROTULOS_PAPEL_CLIENTE.get(v["papel_cliente"], v["papel_cliente"]),
-                "Veículo": (
-                    f"{v['veiculo_marca_modelo']} ({formatar_placa(v.get('veiculo_placa'))})"
-                ),
-                "Serviço": v["servico_nome"],
-                "Agenda": _formatar_agendamento(v.get("agenda_data"), v.get("agenda_turno")),
-                "Total": formatar_brl(v["valor_total"]),
-                "OS": (
-                    ROTULOS_STATUS_OS.get(v["os_status_atual"], v["os_status_atual"])
-                    if v.get("os_status_atual")
-                    else "—"
-                ),
-            }
-            for v in vendas
-        ],
+        estilizar_tabela_status(
+            [
+                {
+                    "Código": f"#{v['codigo_venda']}",
+                    "Data": formatar_data_hora_recife(v["ocorrido_em"]),
+                    "Status": ROTULOS_STATUS_VENDA.get(v["status_venda"], v["status_venda"]),
+                    "Cliente": v["cliente_nome"],
+                    "Papel": ROTULOS_PAPEL_CLIENTE.get(v["papel_cliente"], v["papel_cliente"]),
+                    "Veículo": (
+                        f"{v['veiculo_marca_modelo']} ({formatar_placa(v.get('veiculo_placa'))})"
+                    ),
+                    "Serviço": v["servico_nome"],
+                    "Agenda": _formatar_agendamento(v.get("agenda_data"), v.get("agenda_turno")),
+                    "Total": formatar_brl(v["valor_total"]),
+                    "OS": (
+                        ROTULOS_STATUS_OS.get(v["os_status_atual"], v["os_status_atual"])
+                        if v.get("os_status_atual")
+                        else "—"
+                    ),
+                }
+                for v in vendas
+            ],
+            ("Status", "OS"),
+        ),
         width="stretch",
         hide_index=True,
     )
@@ -643,7 +798,8 @@ def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
     vendas_map = {str(v["id"]): v for v in vendas}
     _sincronizar_selecao("vendas_selecionada_id", list(vendas_map.keys()))
 
-    sel_venda_id = st.selectbox(
+    c_sel, c_selo = st.columns([4, 1.25])
+    sel_venda_id = c_sel.selectbox(
         "Selecionar orçamento / contrato",
         options=list(vendas_map.keys()),
         format_func=lambda vid: _formatar_opcao_venda(vendas_map[vid]),
@@ -651,16 +807,26 @@ def _render_aba_orcamentos_contratos(usuario: dict[str, Any]) -> None:
     )
 
     detalhe = _carregar_venda_detalhe(sel_venda_id)
+    st_venda = detalhe["status_venda"]
+    var_venda = (
+        "ok"
+        if st_venda == StatusVenda.CONTRATADO
+        else ("warn" if st_venda == StatusVenda.ORCAMENTO else "neutral")
+    )
+    with c_selo:
+        render_selo_selecao(ROTULOS_STATUS_VENDA.get(st_venda, st_venda), var_venda)
     _render_comprovante_venda(detalhe)
     _render_acoes_venda(detalhe, sel_venda_id, usuario, hoje_recife)
 
 
 def main() -> None:
     usuario = obter_usuario_sessao()
-    st.title("📅 Vendas e Agenda")
-    st.caption(
+    render_cabecalho_pagina(
+        "📅 Vendas e Agenda",
         "Gestão semanal de vagas por turno, elaboração de orçamentos com pré-preenchimento "
-        "do catálogo, contratação com abertura automática de OS e geração de recebíveis."
+        "do catálogo, contratação com abertura automática de OS e geração de recebíveis.",
+        modulo="COMERCIAL & ATENDIMENTO · BALCÃO",
+        usuario=usuario,
     )
 
     aba_agenda, aba_vendas = st.tabs(["Agenda", "Orçamentos e Contratos"])
