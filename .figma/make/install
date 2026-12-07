@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-exec python -m pip install --disable-pip-version-check -r requirements.txt

@@ -124,18 +124,6 @@ _CSS_CELULA_AZUL = "background-color: #DBEAFE; color: #1E40AF; font-weight: 600;
 _CSS_CELULA_CINZA = "background-color: #F1F5F9; color: #475569; font-weight: 500;"
 
 
-def render_pagina_em_construcao(titulo: str, resumo: str) -> None:
-    """Renderiza página inicial de módulo enquanto a funcionalidade ainda está em construção."""
-    usuario = st.session_state.get("usuario_autenticado")
-    st.title(titulo)
-    st.info(f"Módulo em desenvolvimento: {resumo}")
-    if usuario:
-        st.caption(
-            f"Autenticado como **{usuario['nome']}** (`{usuario['email']}`) — "
-            f"Perfil: `{usuario['perfil']}`"
-        )
-
-
 def obter_usuario_sessao() -> dict[str, Any]:
     """Obtém o usuário autenticado da sessão ou interrompe a página com aviso seguro."""
     usuario = st.session_state.get("usuario_autenticado")
