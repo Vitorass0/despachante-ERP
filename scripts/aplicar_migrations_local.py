@@ -34,6 +34,10 @@ def aplicar_e_validar(dsn: str | None = None, reset: bool = False) -> None:
 
     migrations_001_005 = sorted(MIGRATIONS_DIR.glob("00[1-5]_*.sql"))
     migration_006 = sorted(MIGRATIONS_DIR.glob("006_*.sql"))
+    # Migrations de dados/ajustes a partir da 007: devem ser idempotentes (reaplicáveis).
+    migrations_ajustes = sorted(
+        p for p in MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql") if int(p.name[:3]) >= 7
+    )
 
     if len(migrations_001_005) != 5 or len(migration_006) != 1:
         raise FileNotFoundError("Migrations 001–006 não encontradas conforme esperado.")
@@ -79,6 +83,10 @@ def aplicar_e_validar(dsn: str | None = None, reset: bool = False) -> None:
                 conn.execute(sql_path.read_text(encoding="utf-8"))
         else:
             print("Seed 006 já aplicado.")
+
+        for sql_path in migrations_ajustes:
+            print(f"Aplicando {sql_path.name}...")
+            conn.execute(sql_path.read_text(encoding="utf-8"))
 
     print("Migrations e smoke_constraints.sql validados com sucesso.")
 
