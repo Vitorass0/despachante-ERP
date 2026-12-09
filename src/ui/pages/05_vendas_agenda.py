@@ -648,7 +648,9 @@ def _render_acoes_venda(
                     lambda: vendas_service.contratar_venda(
                         venda_id=sel_venda_id,
                         usuario_id=usuario["id"],
-                        ocorrido_em=combinar_data_ui(data_contratacao),
+                        ocorrido_em=combinar_data_ui(
+                            data_contratacao, minimo=detalhe["ocorrido_em"]
+                        ),
                     ),
                 )
         with col_canc, st.container(border=True):
@@ -678,7 +680,9 @@ def _render_acoes_venda(
                             venda_id=sel_venda_id,
                             motivo_cancelamento=motivo_canc,
                             usuario_id=usuario["id"],
-                            ocorrido_em=combinar_data_ui(data_canc),
+                            ocorrido_em=combinar_data_ui(
+                                data_canc, minimo=detalhe["ocorrido_em"]
+                            ),
                         ),
                     )
         return
@@ -720,7 +724,9 @@ def _render_acoes_venda(
                             venda_id=sel_venda_id,
                             motivo_cancelamento=motivo_canc,
                             usuario_id=usuario["id"],
-                            ocorrido_em=combinar_data_ui(data_canc),
+                            ocorrido_em=combinar_data_ui(
+                                data_canc, minimo=detalhe["contratado_em"]
+                            ),
                         ),
                     )
 

@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.core.clock import TZ_RECIFE, reset_clock_provider, set_clock_provider
+from src.core.clock import TZ_RECIFE, combinar_data_ui, reset_clock_provider, set_clock_provider
 from src.core.database import get_pool
 from src.core.exceptions import (
     EntidadeNaoEncontradaError,
@@ -522,6 +522,66 @@ class TestFinanceiroCoreCasosPrincipais:
         titulo = obter_titulo(titulo_id, conn=db_conn)
         assert titulo["situacao"] == SituacaoTitulo.ABERTO
         assert titulo["cancelado_em"] is None
+
+
+    def test_baixa_de_ontem_em_titulo_criado_ontem_16h_usa_minimo_da_ui(self, db_conn):
+        """Regressão: data de ontem a 12:00 era rejeitada em título criado ontem às 16:00."""
+        t_criacao = datetime(2026, 11, 27, 16, 0, 0, tzinfo=TZ_RECIFE)
+        t_agora = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: t_agora)
+        operador = _inserir_usuario(db_conn, perfil="OPERADOR")
+
+        titulo_id = criar_titulo(
+            db_conn,
+            tipo="RECEITA",
+            natureza="HONORARIO_SERVICO",
+            descricao="Título criado ontem à tarde",
+            valor_original=Decimal("100.00"),
+            data_vencimento=date(2026, 11, 30),
+            origem_tipo="VENDA",
+            origem_id=uuid4(),
+            usuario_id=operador["id"],
+            ocorrido_em=t_criacao,
+        )
+
+        # Sem `minimo`: 12:00 de ontem é anterior à criação -> rejeitado (comportamento antigo).
+        with pytest.raises(RetroatividadeInvalidaError, match="anterior"):
+            registrar_baixa(
+                titulo_id=titulo_id,
+                valor_pago=Decimal("30.00"),
+                forma_pagamento="PIX",
+                usuario_id=operador["id"],
+                ocorrido_em=combinar_data_ui(date(2026, 11, 27)),
+                conn=db_conn,
+            )
+
+        # Com `minimo` = ocorrido_em do título: baixa "de ontem" é aceita.
+        ocorrido_baixa1 = combinar_data_ui(date(2026, 11, 27), minimo=t_criacao)
+        assert ocorrido_baixa1 == t_criacao
+        registrar_baixa(
+            titulo_id=titulo_id,
+            valor_pago=Decimal("30.00"),
+            forma_pagamento="PIX",
+            usuario_id=operador["id"],
+            ocorrido_em=ocorrido_baixa1,
+            conn=db_conn,
+        )
+
+        # Segunda baixa no mesmo dia: o mínimo passa a ser a última baixa.
+        ocorrido_baixa2 = combinar_data_ui(date(2026, 11, 27), minimo=ocorrido_baixa1)
+        assert ocorrido_baixa2 == ocorrido_baixa1
+        registrar_baixa(
+            titulo_id=titulo_id,
+            valor_pago=Decimal("70.00"),
+            forma_pagamento="PIX",
+            usuario_id=operador["id"],
+            ocorrido_em=ocorrido_baixa2,
+            conn=db_conn,
+        )
+
+        titulo = obter_titulo(titulo_id, conn=db_conn)
+        assert titulo["situacao"] == SituacaoTitulo.PAGO
+        assert titulo["saldo_aberto"] == Decimal("0.00")
 
 
 class TestFinanceiroIdempotenciaRBACEConsultas:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -17,6 +17,7 @@ from src.domain.enums import (
 )
 from src.services import financeiro_service
 from src.ui.components import (
+    CONFIRMACAO_LANCAMENTO_IMUTAVEL,
     ROTULOS_FORMA_PAGAMENTO,
     ROTULOS_NATUREZA_TITULO,
     ROTULOS_ORIGEM_TITULO,
@@ -98,6 +99,13 @@ def _carregar_extrato_baixas(
 
 def _quantizar_moeda(valor: Any) -> Decimal:
     return Decimal(str(valor)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _minimo_ocorrido_baixa(detalhe: dict[str, Any], baixas: list[dict[str, Any]]) -> datetime:
+    """Maior instante entre o lançamento do título e a última baixa (monotonicidade RN-06)."""
+    instantes = [detalhe["ocorrido_em"]]
+    instantes.extend(b["ocorrido_em"] for b in baixas if b.get("ocorrido_em") is not None)
+    return max(instantes)
 
 
 def _sincronizar_selecao(chave: str, opcoes: list[str]) -> None:
@@ -223,23 +231,35 @@ def _render_detalhe_e_baixa_titulo(
                     placeholder="Ex.: Sinal inicial, parcela 1 ou quitação final",
                     key=f"fin_{tab_key}_obs_{sel_id}_{versao_baixa}",
                 )
+                confirmou = st.checkbox(
+                    CONFIRMACAO_LANCAMENTO_IMUTAVEL,
+                    key=f"fin_{tab_key}_confirma_{sel_id}_{versao_baixa}",
+                )
 
                 if st.form_submit_button(
                     "Registrar Baixa", type="primary", icon=":material/payments:"
                 ):
-                    valor_dec = _quantizar_moeda(valor_input)
-                    executar_escrita_ui(
-                        flash_chave,
-                        f"Baixa de {formatar_brl(valor_dec)} registrada com sucesso.",
-                        lambda: financeiro_service.registrar_baixa(
-                            titulo_id=sel_id,
-                            valor_pago=valor_dec,
-                            forma_pagamento=forma_pagamento,
-                            usuario_id=usuario["id"],
-                            ocorrido_em=combinar_data_ui(data_baixa),
-                            observacao=observacao.strip() or None,
-                        ),
-                    )
+                    if not confirmou:
+                        st.warning(
+                            "Marque a confirmação para registrar a baixa: o lançamento é "
+                            "imutável e não pode ser estornado nesta etapa.",
+                            icon=":material/warning:",
+                        )
+                    else:
+                        valor_dec = _quantizar_moeda(valor_input)
+                        minimo = _minimo_ocorrido_baixa(detalhe, baixas)
+                        executar_escrita_ui(
+                            flash_chave,
+                            f"Baixa de {formatar_brl(valor_dec)} registrada com sucesso.",
+                            lambda: financeiro_service.registrar_baixa(
+                                titulo_id=sel_id,
+                                valor_pago=valor_dec,
+                                forma_pagamento=forma_pagamento,
+                                usuario_id=usuario["id"],
+                                ocorrido_em=combinar_data_ui(data_baixa, minimo=minimo),
+                                observacao=observacao.strip() or None,
+                            ),
+                        )
 
         st.markdown("##### Extrato de Baixas do Título")
         if baixas:

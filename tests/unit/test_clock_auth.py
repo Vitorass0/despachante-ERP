@@ -71,6 +71,93 @@ class TestClock:
         assert dia_recife(instante_utc) == date(2026, 11, 28)
         assert combinar_data_ui(instante_utc) == datetime(2026, 11, 28, 22, 30, 0, tzinfo=TZ_RECIFE)
 
+    def test_combinar_data_ui_titulo_criado_ontem_16h_baixa_ontem_usa_minimo(self):
+        """Regressão: título criado ontem às 16:00 não pode receber baixa de ontem às 12:00."""
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        criado_em = datetime(2026, 11, 27, 16, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        resultado = combinar_data_ui(date(2026, 11, 27), minimo=criado_em)
+
+        assert resultado == criado_em
+        assert resultado.tzinfo == TZ_RECIFE
+        assert resultado >= criado_em
+        assert dia_recife(resultado) == date(2026, 11, 27)
+
+    def test_combinar_data_ui_minimo_no_mesmo_dia_mas_antes_do_meio_dia_mantem_12h(self):
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        criado_em = datetime(2026, 11, 27, 8, 15, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        resultado = combinar_data_ui(date(2026, 11, 27), minimo=criado_em)
+
+        assert resultado == datetime(2026, 11, 27, 12, 0, 0, tzinfo=TZ_RECIFE)
+
+    def test_combinar_data_ui_minimo_exatamente_ao_meio_dia_mantem_12h(self):
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        criado_em = datetime(2026, 11, 27, 12, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        resultado = combinar_data_ui(date(2026, 11, 27), minimo=criado_em)
+
+        assert resultado == datetime(2026, 11, 27, 12, 0, 0, tzinfo=TZ_RECIFE)
+
+    def test_combinar_data_ui_minimo_em_outro_dia_mantem_12h(self):
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        criado_em = datetime(2026, 11, 25, 17, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        resultado = combinar_data_ui(date(2026, 11, 27), minimo=criado_em)
+
+        assert resultado == datetime(2026, 11, 27, 12, 0, 0, tzinfo=TZ_RECIFE)
+
+    def test_combinar_data_ui_sem_minimo_mantem_comportamento_anterior(self):
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        assert combinar_data_ui(date(2026, 11, 27)) == datetime(
+            2026, 11, 27, 12, 0, 0, tzinfo=TZ_RECIFE
+        )
+        assert combinar_data_ui(date(2026, 11, 27), minimo=None) == datetime(
+            2026, 11, 27, 12, 0, 0, tzinfo=TZ_RECIFE
+        )
+
+    def test_combinar_data_ui_data_de_hoje_ignora_minimo(self):
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        criado_em = datetime(2026, 11, 28, 8, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        assert combinar_data_ui(date(2026, 11, 28), minimo=criado_em) == agora_ref
+
+    def test_combinar_data_ui_minimo_em_utc_e_convertido_para_dia_de_recife(self):
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        # 16:00 em Recife (UTC-3) == 19:00 UTC do mesmo dia.
+        criado_em_utc = datetime(2026, 11, 27, 19, 0, 0, tzinfo=UTC)
+        set_clock_provider(lambda: agora_ref)
+
+        resultado = combinar_data_ui(date(2026, 11, 27), minimo=criado_em_utc)
+
+        assert resultado == criado_em_utc
+        assert resultado.tzinfo == TZ_RECIFE
+
+    def test_combinar_data_ui_minimo_no_fim_do_dia_anterior_nao_excede_agora(self):
+        """Mínimo às 23:00 de ontem: resultado é o próprio mínimo e nunca fica no futuro."""
+        agora_ref = datetime(2026, 11, 28, 0, 30, 0, tzinfo=TZ_RECIFE)
+        criado_em = datetime(2026, 11, 27, 23, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        resultado = combinar_data_ui(date(2026, 11, 27), minimo=criado_em)
+
+        assert resultado == criado_em
+        assert resultado <= agora_ref
+
+    def test_combinar_data_ui_minimo_naive_lanca_erro(self):
+        agora_ref = datetime(2026, 11, 28, 9, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: agora_ref)
+
+        with pytest.raises(ValueError):
+            combinar_data_ui(date(2026, 11, 27), minimo=datetime(2026, 11, 27, 16, 0, 0))
+
     def test_usar_relogio_restaura_provider_anterior(self):
         base = datetime(2026, 11, 28, 10, 0, 0, tzinfo=TZ_RECIFE)
         interno = datetime(2026, 11, 29, 12, 0, 0, tzinfo=TZ_RECIFE)

@@ -2003,7 +2003,29 @@ def executar_seed_historico(
                         _programar_recebimentos(ts_pend)
                         return
 
-                    cursor_ts = min(cursor_ts + timedelta(days=2, hours=2), limite_temporal)
+                    # Vistoria reprovada só deixa de bloquear o protocolo após nova vistoria.
+                    if exige_vistoria and p.motivo_pendencia == (
+                        MotivoPendenciaOS.REPROVACAO_VISTORIA
+                    ):
+                        cursor_ts = min(cursor_ts + timedelta(days=1), limite_temporal)
+                        ts_revist = cursor_ts
+                        agendador.agendar(
+                            ts_revist,
+                            f"os_revistoria_{num_seq}",
+                            lambda oid=os_id, trv=ts_revist: (
+                                operacional_service.avancar_status_os(
+                                    os_id=oid,
+                                    novo_status=StatusOrdemServico.EM_VISTORIA,
+                                    usuario_id=usuario_id,
+                                    ocorrido_em=trv,
+                                    observacao="Veículo reapresentado para nova vistoria",
+                                    conn=conn,
+                                )
+                            ),
+                        )
+                        cursor_ts = min(cursor_ts + timedelta(days=1, hours=2), limite_temporal)
+                    else:
+                        cursor_ts = min(cursor_ts + timedelta(days=2, hours=2), limite_temporal)
                     ts_reprot = cursor_ts
                     agendador.agendar(
                         ts_reprot,

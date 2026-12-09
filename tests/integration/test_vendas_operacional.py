@@ -16,6 +16,7 @@ from src.core.exceptions import (
     TransicaoInvalidaError,
     VagaEsgotadaError,
 )
+from src.db.vendas_operacional_db import verificar_passagem_vistoria_db
 from src.domain.enums import (
     FormaPagamento,
     MotivoCancelamentoVenda,
@@ -1342,3 +1343,210 @@ class TestOperacionalDetranEstoqueEDUA:
             obter_ordem_servico(os_id, conn=db_conn)["status_atual"]
             == StatusOrdemServico.PROTOCOLADO_DETRAN
         )
+
+
+    def _abrir_os_com_vistoria_sem_taxa(self, db_conn, *, semente: int, t_abertura: datetime):
+        """OS de serviço que exige vistoria e não tem taxa Detran (foco apenas na vistoria)."""
+        admin = _inserir_usuario(db_conn, perfil="ADMIN")
+        cliente = _criar_cliente_teste(db_conn, admin["id"], semente=semente)
+        veiculo = _criar_veiculo_teste(db_conn, admin["id"])
+        servico = _criar_servico_com_kit(
+            db_conn,
+            admin["id"],
+            honorario=Decimal("200.00"),
+            taxa=Decimal("0.00"),
+            sla=5,
+            exige_vistoria=True,
+        )
+        venda_id = criar_orcamento(
+            cliente_id=cliente["id"],
+            papel_cliente=PapelCliente.PROPRIETARIO,
+            veiculo_id=veiculo["id"],
+            servico_id=servico["id"],
+            agenda_vaga_id=None,
+            valor_honorarios=Decimal("200.00"),
+            valor_taxas_detran=Decimal("0.00"),
+            valor_desconto=Decimal("0.00"),
+            data_vencimento_recebimento=date(2026, 11, 30),
+            usuario_id=admin["id"],
+            ocorrido_em=t_abertura,
+            conn=db_conn,
+        )
+        os_id = contratar_venda(
+            venda_id=venda_id, usuario_id=admin["id"], ocorrido_em=t_abertura, conn=db_conn
+        )
+        return admin, os_id
+
+    def test_vistoria_reprovada_bloqueia_protocolo_ate_nova_passagem_por_em_vistoria(
+        self, db_conn
+    ):
+        t0 = datetime(2026, 11, 20, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t1 = datetime(2026, 11, 20, 10, 0, 0, tzinfo=TZ_RECIFE)
+        t2 = datetime(2026, 11, 20, 11, 0, 0, tzinfo=TZ_RECIFE)
+        t3 = datetime(2026, 11, 21, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t4 = datetime(2026, 11, 21, 10, 0, 0, tzinfo=TZ_RECIFE)
+        t5 = datetime(2026, 11, 22, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t6 = datetime(2026, 11, 22, 10, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: t6)
+        admin, os_id = self._abrir_os_com_vistoria_sem_taxa(
+            db_conn, semente=100000951, t_abertura=t0
+        )
+
+        # Sem nenhuma vistoria ainda
+        assert verificar_passagem_vistoria_db(db_conn, os_id) is False
+        assert obter_ordem_servico(os_id, conn=db_conn)["ja_passou_por_vistoria"] is False
+
+        # EM_VISTORIA -> vistoria válida
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.EM_VISTORIA,
+            usuario_id=admin["id"],
+            ocorrido_em=t1,
+            conn=db_conn,
+        )
+        assert verificar_passagem_vistoria_db(db_conn, os_id) is True
+        assert obter_ordem_servico(os_id, conn=db_conn)["ja_passou_por_vistoria"] is True
+
+        # EM_VISTORIA -> PENDENCIA_DETRAN (REPROVACAO_VISTORIA): vistoria deixa de valer
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.PENDENCIA_DETRAN,
+            usuario_id=admin["id"],
+            ocorrido_em=t2,
+            motivo_pendencia=MotivoPendenciaOS.REPROVACAO_VISTORIA,
+            conn=db_conn,
+        )
+        assert verificar_passagem_vistoria_db(db_conn, os_id) is False
+        detalhe = obter_ordem_servico(os_id, conn=db_conn)
+        assert detalhe["ja_passou_por_vistoria"] is False
+        assert detalhe["status_atual"] == StatusOrdemServico.PENDENCIA_DETRAN
+
+        # PENDENCIA_DETRAN -> PROTOCOLADO_DETRAN direto: bloqueado
+        with pytest.raises(TransicaoInvalidaError, match="[Vv]istoria"):
+            avancar_status_os(
+                os_id=os_id,
+                novo_status=StatusOrdemServico.PROTOCOLADO_DETRAN,
+                usuario_id=admin["id"],
+                ocorrido_em=t3,
+                numero_protocolo_detran="DETRAN-REPROVADA-01",
+                conn=db_conn,
+            )
+
+        # Desvio por AGUARDANDO_DUA também não reabilita o protocolo
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.AGUARDANDO_DUA,
+            usuario_id=admin["id"],
+            ocorrido_em=t3,
+            conn=db_conn,
+        )
+        with pytest.raises(TransicaoInvalidaError, match="[Vv]istoria"):
+            avancar_status_os(
+                os_id=os_id,
+                novo_status=StatusOrdemServico.PROTOCOLADO_DETRAN,
+                usuario_id=admin["id"],
+                ocorrido_em=t4,
+                numero_protocolo_detran="DETRAN-REPROVADA-01",
+                conn=db_conn,
+            )
+        assert (
+            obter_ordem_servico(os_id, conn=db_conn)["status_atual"]
+            == StatusOrdemServico.AGUARDANDO_DUA
+        )
+
+        # Nova passagem por EM_VISTORIA (posterior à reprovação) libera o protocolo
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.EM_VISTORIA,
+            usuario_id=admin["id"],
+            ocorrido_em=t5,
+            conn=db_conn,
+        )
+        assert verificar_passagem_vistoria_db(db_conn, os_id) is True
+        assert obter_ordem_servico(os_id, conn=db_conn)["ja_passou_por_vistoria"] is True
+
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.PROTOCOLADO_DETRAN,
+            usuario_id=admin["id"],
+            ocorrido_em=t6,
+            numero_protocolo_detran="DETRAN-REPROVADA-01",
+            conn=db_conn,
+        )
+        assert (
+            obter_ordem_servico(os_id, conn=db_conn)["status_atual"]
+            == StatusOrdemServico.PROTOCOLADO_DETRAN
+        )
+
+    def test_pendencia_por_outro_motivo_nao_invalida_vistoria_realizada(self, db_conn):
+        t0 = datetime(2026, 11, 20, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t1 = datetime(2026, 11, 20, 10, 0, 0, tzinfo=TZ_RECIFE)
+        t2 = datetime(2026, 11, 20, 11, 0, 0, tzinfo=TZ_RECIFE)
+        t3 = datetime(2026, 11, 20, 12, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: t3)
+        admin, os_id = self._abrir_os_com_vistoria_sem_taxa(
+            db_conn, semente=100000952, t_abertura=t0
+        )
+
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.EM_VISTORIA,
+            usuario_id=admin["id"],
+            ocorrido_em=t1,
+            conn=db_conn,
+        )
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.PENDENCIA_DETRAN,
+            usuario_id=admin["id"],
+            ocorrido_em=t2,
+            motivo_pendencia=MotivoPendenciaOS.EXIGENCIA_DETRAN,
+            conn=db_conn,
+        )
+        assert verificar_passagem_vistoria_db(db_conn, os_id) is True
+        assert obter_ordem_servico(os_id, conn=db_conn)["ja_passou_por_vistoria"] is True
+
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.PROTOCOLADO_DETRAN,
+            usuario_id=admin["id"],
+            ocorrido_em=t3,
+            numero_protocolo_detran="DETRAN-EXIGENCIA-01",
+            conn=db_conn,
+        )
+
+    def test_vistoria_reprovada_e_refeita_no_mesmo_instante_desempata_por_seq(self, db_conn):
+        t0 = datetime(2026, 11, 20, 9, 0, 0, tzinfo=TZ_RECIFE)
+        t1 = datetime(2026, 11, 20, 10, 0, 0, tzinfo=TZ_RECIFE)
+        set_clock_provider(lambda: t1)
+        admin, os_id = self._abrir_os_com_vistoria_sem_taxa(
+            db_conn, semente=100000953, t_abertura=t0
+        )
+
+        # Todos os eventos no mesmo ocorrido_em: a ordem canônica é (ocorrido_em, seq)
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.EM_VISTORIA,
+            usuario_id=admin["id"],
+            ocorrido_em=t1,
+            conn=db_conn,
+        )
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.PENDENCIA_DETRAN,
+            usuario_id=admin["id"],
+            ocorrido_em=t1,
+            motivo_pendencia=MotivoPendenciaOS.REPROVACAO_VISTORIA,
+            conn=db_conn,
+        )
+        assert verificar_passagem_vistoria_db(db_conn, os_id) is False
+
+        avancar_status_os(
+            os_id=os_id,
+            novo_status=StatusOrdemServico.EM_VISTORIA,
+            usuario_id=admin["id"],
+            ocorrido_em=t1,
+            conn=db_conn,
+        )
+        assert verificar_passagem_vistoria_db(db_conn, os_id) is True
+        assert obter_ordem_servico(os_id, conn=db_conn)["ja_passou_por_vistoria"] is True

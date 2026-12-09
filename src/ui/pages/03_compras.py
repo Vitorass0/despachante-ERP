@@ -500,7 +500,7 @@ def _render_aba_historico(usuario: dict[str, Any]) -> None:
                         lambda: compras_service.confirmar_compra(
                             compra_id=sel_compra_id,
                             usuario_id=usuario["id"],
-                            ocorrido_em=combinar_data_ui(data_conf),
+                            ocorrido_em=combinar_data_ui(data_conf, minimo=detalhe["ocorrido_em"]),
                         ),
                     )
             with c_canc:
@@ -546,7 +546,9 @@ def _render_aba_historico(usuario: dict[str, Any]) -> None:
                             lambda: compras_service.cancelar_compra(
                                 compra_id=sel_compra_id,
                                 usuario_id=usuario["id"],
-                                ocorrido_em=combinar_data_ui(data_canc),
+                                ocorrido_em=combinar_data_ui(
+                                    data_canc, minimo=detalhe["confirmado_em"]
+                                ),
                                 motivo=motivo_conf,
                             ),
                         )

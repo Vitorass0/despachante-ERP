@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -15,6 +16,7 @@ from src.domain.state_machine import (
 )
 from src.services import operacional_service
 from src.ui.components import (
+    CONFIRMACAO_LANCAMENTO_IMUTAVEL,
     ROTULOS_FORMA_PAGAMENTO,
     ROTULOS_MOTIVO_PENDENCIA,
     ROTULOS_PAPEL_CLIENTE,
@@ -38,6 +40,21 @@ from src.ui.components import (
 )
 
 _FLASH_CHAVE = "operacional_os"
+
+
+def _minimo_ocorrido_os(detalhe: dict[str, Any]) -> datetime:
+    """Último evento da OS (abertura ou histórico) para respeitar a monotonicidade (RN-06)."""
+    instantes = [detalhe["ocorrido_em"]]
+    instantes.extend(
+        ev["ocorrido_em"] for ev in (detalhe.get("historico") or []) if ev.get("ocorrido_em")
+    )
+    return max(instantes)
+
+
+def _dua_isenta(detalhe: dict[str, Any]) -> bool:
+    """Serviço sem taxa Detran/DUA contratada (ex.: 1º Emplacamento) e sem guia repassada."""
+    valor_taxas = Decimal(str(detalhe.get("valor_taxas_detran") or "0.00"))
+    return valor_taxas <= Decimal("0.00") and not detalhe["dua_repassada"]
 
 
 @st.cache_data(ttl=30)
@@ -207,6 +224,7 @@ def _render_resumo_os(detalhe: dict[str, Any]) -> None:
             ja_passou_por_vistoria=bool(detalhe["ja_passou_por_vistoria"]),
             dua_repassada=bool(detalhe["dua_repassada"]),
             insumos_baixados=bool(detalhe["insumos_baixados"]),
+            dua_isenta=_dua_isenta(detalhe),
         )
 
         if detalhe.get("motivo_pendencia"):
@@ -307,19 +325,31 @@ def _render_secao_repasse_dua(
 ) -> None:
     with st.container(border=True):
         taxa_est_fmt = formatar_brl(detalhe.get("valor_taxas_detran"))
+        dua_isenta = _dua_isenta(detalhe)
+        if detalhe["dua_repassada"]:
+            pill_dua = ("Liquidada", "ok")
+        elif dua_isenta:
+            pill_dua = ("Isento", "neutral")
+        else:
+            pill_dua = ("Pendente", "warn")
         render_cabecalho_secao(
             "1. Repasse da Guia DUA",
             f"Taxa estimada no contrato: {taxa_est_fmt}",
-            pill=(
-                "Liquidada" if detalhe["dua_repassada"] else "Pendente",
-                "ok" if detalhe["dua_repassada"] else "warn",
-            ),
+            pill=pill_dua,
         )
         if detalhe["dua_repassada"]:
             valor_pago_fmt = formatar_brl(detalhe["valor_dua_real"])
             st.success(
                 f"Guia DUA já repassada — Valor real pago: **{valor_pago_fmt}**",
                 icon=":material/check_circle:",
+            )
+            return
+
+        if dua_isenta:
+            st.info(
+                "Este serviço não possui taxa Detran/DUA (ex.: 1º Emplacamento). "
+                "Não há guia a repassar; siga direto para as próximas etapas.",
+                icon=":material/info:",
             )
             return
 
@@ -332,7 +362,7 @@ def _render_secao_repasse_dua(
             return
 
         valor_taxas = Decimal(str(detalhe.get("valor_taxas_detran") or "0.00"))
-        valor_inicial = max(float(valor_taxas), 0.01) if valor_taxas > Decimal("0.00") else 1.00
+        valor_inicial = max(float(valor_taxas), 0.01)
         hoje_recife = agora().date()
 
         with st.form(f"form_repasse_dua_{sel_os_id}"):
@@ -357,23 +387,36 @@ def _render_secao_repasse_dua(
                 key=f"op_dua_data_{sel_os_id}",
             )
 
+            confirmou = st.checkbox(
+                CONFIRMACAO_LANCAMENTO_IMUTAVEL,
+                key=f"op_dua_confirma_{sel_os_id}",
+            )
+
             if st.form_submit_button(
                 "Registrar Repasse DUA", type="primary", icon=":material/receipt_long:"
             ):
-                valor_dua_dec = Decimal(str(valor_dua_input)).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
-                )
-                executar_escrita_ui(
-                    _FLASH_CHAVE,
-                    "Repasse da guia DUA registrado com sucesso.",
-                    lambda: operacional_service.registrar_repasse_dua(
-                        os_id=sel_os_id,
-                        valor_dua_real=valor_dua_dec,
-                        forma_pagamento=forma_pagamento,
-                        usuario_id=usuario["id"],
-                        ocorrido_em=combinar_data_ui(data_repasse),
-                    ),
-                )
+                if not confirmou:
+                    st.warning(
+                        "Marque a confirmação para registrar o repasse: o lançamento é "
+                        "imutável e a baixa da guia DUA é integral e imediata.",
+                        icon=":material/warning:",
+                    )
+                else:
+                    valor_dua_dec = Decimal(str(valor_dua_input)).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    minimo = _minimo_ocorrido_os(detalhe)
+                    executar_escrita_ui(
+                        _FLASH_CHAVE,
+                        "Repasse da guia DUA registrado com sucesso.",
+                        lambda: operacional_service.registrar_repasse_dua(
+                            os_id=sel_os_id,
+                            valor_dua_real=valor_dua_dec,
+                            forma_pagamento=forma_pagamento,
+                            usuario_id=usuario["id"],
+                            ocorrido_em=combinar_data_ui(data_repasse, minimo=minimo),
+                        ),
+                    )
 
 
 def _render_secao_avancar_etapa(
@@ -462,6 +505,7 @@ def _render_secao_avancar_etapa(
             if st.form_submit_button(
                 "Avançar Etapa", type="primary", icon=":material/arrow_forward:"
             ):
+                minimo = _minimo_ocorrido_os(detalhe)
                 executar_escrita_ui(
                     _FLASH_CHAVE,
                     "Etapa da Ordem de Serviço atualizada com sucesso.",
@@ -469,7 +513,7 @@ def _render_secao_avancar_etapa(
                         os_id=sel_os_id,
                         novo_status=proxima_etapa,
                         usuario_id=usuario["id"],
-                        ocorrido_em=combinar_data_ui(data_transicao),
+                        ocorrido_em=combinar_data_ui(data_transicao, minimo=minimo),
                         numero_protocolo_detran=numero_protocolo or None,
                         motivo_pendencia=motivo_pendencia,
                         observacao=observacao or None,

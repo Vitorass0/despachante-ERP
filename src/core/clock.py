@@ -53,14 +53,25 @@ def dia_recife(dt: datetime) -> date:
     return garantir_aware_recife(dt).date()
 
 
-def combinar_data_ui(data: date) -> datetime:
+def combinar_data_ui(data: date, minimo: datetime | None = None) -> datetime:
     """Converte data selecionada na UI para timestamp em America/Recife.
 
     Se a data corresponder ao dia corrente em Recife, preserva a hora atual de agora();
     caso contrário, fixa ao meio-dia (12:00:00) em Recife.
+
+    `minimo` é o instante do evento pai/anterior (ex.: criação do título, última baixa,
+    último evento da OS). Quando a data escolhida é passada, cai no mesmo dia de `minimo`
+    em Recife e as 12:00:00 seriam anteriores a ele, o meio-dia violaria a monotonicidade
+    (RN-06); nesse caso devolve `min(agora(), minimo)`, ou seja, o próprio `minimo`.
+    Nos demais casos o comportamento é o de sempre (12:00:00).
     """
     data_alvo = dia_recife(data) if isinstance(data, datetime) else data
     atual = agora()
     if data_alvo == atual.date():
         return atual
-    return datetime.combine(data_alvo, time(12, 0, 0), tzinfo=TZ_RECIFE)
+    meio_dia = datetime.combine(data_alvo, time(12, 0, 0), tzinfo=TZ_RECIFE)
+    if minimo is not None:
+        minimo_recife = garantir_aware_recife(minimo)
+        if minimo_recife.date() == data_alvo and meio_dia < minimo_recife:
+            return min(atual, minimo_recife)
+    return meio_dia

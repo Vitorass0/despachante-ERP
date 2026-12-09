@@ -562,6 +562,19 @@ def test_financeiro_ui_contas_a_receber_atraso_parcial_filtros_e_baixa(monkeypat
     btn_baixa.click()
     at.run(timeout=30)
 
+    # Sem marcar a confirmação obrigatória: aviso exibido e o service não é chamado
+    assert not at.exception
+    assert not capturar.get("registrar_baixa")
+    assert any("confirmação" in w.value.lower() for w in at.tabs[0].warning)
+
+    aba_receber = at.tabs[0]
+    chk_confirma = next(c for c in aba_receber.checkbox if "Confirmo os dados" in c.label)
+    assert chk_confirma.value is False
+    chk_confirma.check()
+    btn_baixa = next(b for b in aba_receber.button if "Registrar Baixa" in b.label)
+    btn_baixa.click()
+    at.run(timeout=30)
+
     assert not at.exception
     assert len(capturar["registrar_baixa"]) == 1
     chamada = capturar["registrar_baixa"][0]
@@ -605,6 +618,8 @@ def test_financeiro_ui_contas_a_pagar_baixa_e_erro_regra_negocio(monkeypatch):
 
     num_valor = next(n for n in aba_pagar.number_input if "Valor" in n.label)
     num_valor.set_value(999.00)
+    chk_confirma = next(c for c in aba_pagar.checkbox if "Confirmo os dados" in c.label)
+    chk_confirma.check()
     btn_baixa = next(b for b in aba_pagar.button if "Registrar Baixa" in b.label)
     btn_baixa.click()
     at.run(timeout=30)
@@ -634,6 +649,35 @@ def test_financeiro_ui_contas_a_pagar_baixa_e_erro_regra_negocio(monkeypatch):
     assert not at.exception
     assert not any("Registrar Baixa" in b.label for b in aba_receber.button)
     assert any("quitado" in s.value.lower() for s in aba_receber.success)
+
+
+def test_financeiro_ui_baixa_com_data_de_ontem_usa_ultimo_evento_como_minimo(monkeypatch):
+    """Título lançado e baixado ontem à tarde: baixa 'de ontem' não pode cair às 12:00."""
+    capturar: dict = {"atualizar_estado": True}
+    cenario = _criar_cenario_financeiro()
+    id_titulo = str(cenario["ids"]["rec_atrasado"])
+    ultima_baixa_em = datetime(2026, 11, 28, 16, 0, 0, tzinfo=TZ_RECIFE)
+    cenario["baixas_por_titulo"][id_titulo][0]["ocorrido_em"] = ultima_baixa_em
+    assert cenario["titulos_por_id"][id_titulo]["ocorrido_em"] < ultima_baixa_em
+    _mock_servicos_financeiro(monkeypatch, capturar=capturar, cenario_custom=cenario)
+
+    at = AppTest.from_file(str(PAGE_FINANCEIRO))
+    at.session_state["usuario_autenticado"] = _usuario_teste("OPERADOR")
+    at.run(timeout=30)
+    assert not at.exception
+
+    aba_receber = at.tabs[0]
+    num_valor = next(n for n in aba_receber.number_input if "Valor" in n.label)
+    num_valor.set_value(50.00)
+    dt_baixa = next(d for d in aba_receber.date_input if d.label == "Data da baixa")
+    dt_baixa.set_value(ONTEM_BASE)
+    next(c for c in aba_receber.checkbox if "Confirmo os dados" in c.label).check()
+    next(b for b in aba_receber.button if "Registrar Baixa" in b.label).click()
+    at.run(timeout=30)
+
+    assert not at.exception
+    assert len(capturar["registrar_baixa"]) == 1
+    assert capturar["registrar_baixa"][0]["ocorrido_em"] == ultima_baixa_em
 
 
 def test_financeiro_ui_fluxo_de_caixa_kpis_separados_extrato_e_periodo_invalido(monkeypatch):

@@ -387,6 +387,18 @@ def test_pagina_operacional_registrar_repasse_dua(monkeypatch):
     sel_forma = next(s for s in at.selectbox if "Forma de pagamento" in s.label)
     sel_forma.select("Transferência")
 
+    # Sem a confirmação obrigatória: aviso exibido e o service não é chamado
+    btn_dua = next(b for b in at.button if b.label == "Registrar Repasse DUA")
+    btn_dua.click()
+    at.run(timeout=30)
+
+    assert not at.exception
+    assert "registrar_repasse_dua" not in capturado
+    assert any("confirmação" in w.value.lower() for w in at.warning)
+
+    chk_confirma = next(c for c in at.checkbox if "Confirmo os dados" in c.label)
+    assert chk_confirma.value is False
+    chk_confirma.check()
     btn_dua = next(b for b in at.button if b.label == "Registrar Repasse DUA")
     btn_dua.click()
     at.run(timeout=30)
@@ -524,6 +536,8 @@ def test_pagina_operacional_respeita_vistoria_obrigatoria_e_trata_erros_dominio(
         "registrar_repasse_dua",
         MagicMock(side_effect=RegraNegocioError("Valor da guia DUA incompatível com a regra.")),
     )
+    chk_confirma = next(c for c in at.checkbox if "Confirmo os dados" in c.label)
+    chk_confirma.check()
     btn_dua = next(b for b in at.button if b.label == "Registrar Repasse DUA")
     btn_dua.click()
     at.run(timeout=30)
@@ -560,6 +574,61 @@ def test_pagina_operacional_os_terminal_oculta_formularios_acao(monkeypatch):
     assert "Registrar Repasse DUA" not in labels_botoes
     assert "Avançar Etapa" not in labels_botoes
     assert any("encerrada" in i.value.lower() for i in at.info)
+
+
+def test_pagina_operacional_os_sem_taxa_detran_exibe_isento_sem_formulario_dua(monkeypatch):
+    cenario = _criar_cenario_operacional()
+    os_sem_taxa = {
+        **cenario["os_1"],
+        "id": uuid4(),
+        "venda_id": uuid4(),
+        "codigo_venda": 104,
+        "servico_nome": "1º Emplacamento",
+        "valor_taxas_detran": Decimal("0.00"),
+        "valor_total": Decimal("300.00"),
+        "dua_repassada": False,
+        "valor_dua_real": None,
+    }
+    detalhe_sem_taxa = {
+        **cenario["detalhes"][str(cenario["os_1"]["id"])],
+        **os_sem_taxa,
+    }
+    _mock_servicos_operacional(
+        monkeypatch,
+        ordens_custom=[os_sem_taxa],
+        detalhes_custom={str(os_sem_taxa["id"]): detalhe_sem_taxa},
+    )
+
+    at = AppTest.from_file(str(PAGE_OPERACIONAL))
+    at.session_state["usuario_autenticado"] = _usuario_teste("OPERADOR")
+    at.run(timeout=30)
+
+    assert not at.exception
+    texto_markdown = "\n".join(m.value for m in at.markdown)
+    assert "Isento" in texto_markdown
+    assert "DUA: Isento" in texto_markdown
+    assert "DUA: Pendente" not in texto_markdown
+    assert any("não possui taxa Detran/DUA" in i.value for i in at.info)
+    # Nada de formulário pré-preenchido com R$ 1,00 nem botão de repasse
+    assert not any("Valor real da guia DUA" in n.label for n in at.number_input)
+    assert "Registrar Repasse DUA" not in [b.label for b in at.button]
+    assert not any("Confirmo os dados" in c.label for c in at.checkbox)
+
+
+def test_pagina_operacional_os_com_taxa_detran_pendente_mantem_formulario_dua(monkeypatch):
+    cenario = _mock_servicos_operacional(monkeypatch)
+
+    at = AppTest.from_file(str(PAGE_OPERACIONAL))
+    at.session_state["usuario_autenticado"] = _usuario_teste("OPERADOR")
+    at.run(timeout=30)
+
+    assert not at.exception
+    assert at.session_state["op_os_selecionada"] == str(cenario["os_1"]["id"])
+    texto_markdown = "\n".join(m.value for m in at.markdown)
+    assert "Pendente" in texto_markdown
+    assert "DUA: Pendente" in texto_markdown
+    assert "DUA: Isento" not in texto_markdown
+    assert "Registrar Repasse DUA" in [b.label for b in at.button]
 
 
 def test_pagina_operacional_os_sem_taxas_detran_nao_infla_aguardando_repasse_dua(monkeypatch):

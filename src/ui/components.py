@@ -109,6 +109,10 @@ ROTULOS_SITUACAO_TITULO: dict[str, str] = {
     SituacaoTitulo.CANCELADO: "Cancelado",
 }
 
+CONFIRMACAO_LANCAMENTO_IMUTAVEL = (
+    "Confirmo os dados e o valor desta operação (lançamento imutável)"
+)
+
 _CORES_BADGE_TITULO: dict[str, str] = {
     SituacaoTitulo.ABERTO.value: "orange",
     SituacaoTitulo.PAGO.value: "green",
@@ -494,6 +498,7 @@ def render_stepper_os(
     ja_passou_por_vistoria: bool,
     dua_repassada: bool,
     insumos_baixados: bool,
+    dua_isenta: bool = False,
 ) -> None:
     """Renderiza esteira visual horizontal de etapas da Ordem de Serviço no Detran-PE."""
     etapas: list[tuple[str, str]] = [
@@ -555,9 +560,14 @@ def render_stepper_os(
             "Insumos: Baixados" if insumos_baixados else "Insumos: Pendentes",
             "ok" if insumos_baixados else "neutral",
         ),
-        render_pill_html(
-            "DUA: Repassada" if dua_repassada else "DUA: Pendente",
-            "ok" if dua_repassada else "warn",
+        (
+            render_pill_html("DUA: Repassada", "ok")
+            if dua_repassada
+            else (
+                render_pill_html("DUA: Isento", "neutral")
+                if dua_isenta
+                else render_pill_html("DUA: Pendente", "warn")
+            )
         ),
     ]
     if exige_vistoria:

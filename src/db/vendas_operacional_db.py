@@ -694,18 +694,32 @@ def obter_ultimo_ocorrido_os_db(conn: psycopg.Connection, os_id: UUID) -> dateti
     return row["ultimo_ocorrido_em"] if row is not None else None
 
 
+# Vistoria válida: existe passagem por EM_VISTORIA sem uma reprovação posterior. Equivale a
+# "o último EM_VISTORIA (ocorrido_em, seq) é posterior à última PENDENCIA_DETRAN com motivo
+# REPROVACAO_VISTORIA, ou não há reprovação". `{os_ref}` é a expressão do id da OS.
+_SQL_VISTORIA_VALIDA = """
+EXISTS (
+    SELECT 1
+    FROM historico_status_os hv
+    WHERE hv.ordem_servico_id = {os_ref}
+      AND hv.status_novo = 'EM_VISTORIA'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM historico_status_os hr
+          WHERE hr.ordem_servico_id = hv.ordem_servico_id
+            AND hr.status_novo = 'PENDENCIA_DETRAN'
+            AND hr.motivo_pendencia = 'REPROVACAO_VISTORIA'
+            AND (hr.ocorrido_em, hr.seq) > (hv.ocorrido_em, hv.seq)
+      )
+)
+"""
+
+
 def verificar_passagem_vistoria_db(conn: psycopg.Connection, os_id: UUID) -> bool:
-    """Verifica no histórico imutável se a OS já passou pela etapa EM_VISTORIA."""
+    """Verifica no histórico imutável se a OS possui vistoria válida (não reprovada depois)."""
     row = _executar_fetchone(
         conn,
-        """
-        SELECT EXISTS (
-            SELECT 1
-            FROM historico_status_os
-            WHERE ordem_servico_id = %s
-              AND status_novo = 'EM_VISTORIA'
-        ) AS passou
-        """,
+        "SELECT " + _SQL_VISTORIA_VALIDA.format(os_ref="%s") + " AS passou",
         (os_id,),
     )
     return bool(row and row["passou"])
@@ -834,12 +848,7 @@ def _consultar_os_detalhadas_db(
                 os.status_atual NOT IN ('CONCLUIDO', 'CANCELADO')
                 AND os.data_prazo_sla < %s::date
             ) AS sla_atrasado,
-            EXISTS (
-                SELECT 1
-                FROM historico_status_os h
-                WHERE h.ordem_servico_id = os.id
-                  AND h.status_novo = 'EM_VISTORIA'
-            ) AS ja_passou_por_vistoria
+            {vistoria_valida} AS ja_passou_por_vistoria
         FROM ordens_servico os
         JOIN vendas_contratos v ON v.id = os.venda_id
         JOIN clientes c ON c.id = v.cliente_id
@@ -855,7 +864,11 @@ def _consultar_os_detalhadas_db(
             os.data_prazo_sla ASC,
             os.ocorrido_em DESC
         """
-    ).format(cols_os=_colunas_sql(_COLUNAS_OS, "os"), where=clausula_where)
+    ).format(
+        cols_os=_colunas_sql(_COLUNAS_OS, "os"),
+        vistoria_valida=sql.SQL(_SQL_VISTORIA_VALIDA.format(os_ref="os.id")),
+        where=clausula_where,
+    )
     return _executar_fetchall(conn, query, [data_referencia, *params, data_referencia])
 
 
