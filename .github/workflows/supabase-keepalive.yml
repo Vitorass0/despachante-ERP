@@ -1,0 +1,40 @@
+name: Supabase Keep-Alive & Healthcheck
+
+# Mantém o PostgreSQL do Supabase ativo (plano Free pausa por inatividade) com um
+# healthcheck somente leitura. Requer o secret DATABASE_URL (Session Pooler, porta 5432).
+on:
+  schedule:
+    # 11:17 UTC = 08:17 em America/Recife (UTC-3, sem horário de verão)
+    - cron: "17 11 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  healthcheck:
+    name: Healthcheck do banco
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Instalar psycopg
+        run: python -m pip install "psycopg[binary]>=3.2.0,<4"
+
+      - name: Executar healthcheck
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: python scripts/healthcheck_supabase.py
