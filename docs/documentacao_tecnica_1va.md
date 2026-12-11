@@ -2,8 +2,10 @@
 
 **Instituição:** Universidade Federal do Agreste de Pernambuco (UFAPE)  
 **Disciplina:** Sistemas de Informação e Tecnologias (Período 2026.2)  
-**Autor:** Vítor Silvestre  
+**Autor:** Vítor Antônio Silvestre Santos  
 **Docente:** Prof. Dr. Assuero Fonseca Ximenes  
+**Aplicação publicada:** https://despachante-erp.streamlit.app  
+**Repositório GitHub:** https://github.com/Vitorass0/despachante-ERP  
 
 ---
 
@@ -71,16 +73,25 @@ A aplicação organiza-se em **sete módulos funcionais de negócio** apoiados p
 | **Operacional Detran-PE** | `06_operacional_detran.py` | `operacional_service.py` | Conduz o ciclo de vida regulatório da Ordem de Serviço segundo a máquina de estados do Detran-PE, dispara a baixa automática e única do kit de materiais, registra e liquida o repasse da guia DUA real, exige protocolo/motivos de pendência e audita a linha do tempo. | `ADMIN` e `OPERADOR` (retroatividade limitada a 7 dias para `OPERADOR`). |
 | **Financeiro e Fluxo de Caixa** | `07_financeiro.py` | `financeiro_service.py` | Gerencia Contas a Receber e Contas a Pagar via `vw_titulos_status`, processa baixas parciais e totais no *ledger* `baixas_financeiras`, suporta títulos manuais/despesas fixas e reconcilia o Fluxo de Caixa Realizado vs. Projetado segregando Honorários, DUA e Insumos. | `ADMIN` e `OPERADOR` (retroatividade até 7 dias para `OPERADOR`). |
 
+### Relação entre os Módulos
+
+- **Autenticação e Governança** atua transversalmente em todos os demais módulos, fornecendo a identidade do ator para auditoria (`criado_por`, `executado_por`, `registrado_por`) e validando permissões dentro de cada transação.
+- **Cadastros Base e Kits** fornece as entidades mestres (`clientes`, `veiculos`, `fornecedores`, `insumos`, `catalogo_servicos` e `materiais_do_servico`) consumidas por Compras, Estoque, Vendas e Operacional.
+- **Compras de Insumos** alimenta **Controle de Estoque** (entradas e recálculo de custo médio ponderado) e **Financeiro** (título `COMPRA_INSUMO` e baixa imediata quando à vista).
+- **Vendas e Agenda** reserva vagas de atendimento, instancia a Ordem de Serviço no **Operacional Detran-PE** e gera os títulos de receita segregados (`HONORARIO_SERVICO` e `REPASSE_DUA_ENTRADA`) no **Financeiro**.
+- **Operacional Detran-PE** consome kits no **Controle de Estoque** (`SAIDA_OPERACIONAL`) e lança/liquida o repasse da guia DUA (`REPASSE_DUA_SAIDA`) no **Financeiro**.
+- **Visão Geral** agrega em tempo real os indicadores operacionais e alertas de **Operacional**, **Estoque** e **Financeiro**.
+
 ---
 
 ## 3. Modelo de Dados (16 Tabelas, 1 View e Desnormalizações Intencionais)
 
 O esquema relacional foi projetado para **PostgreSQL 15**, combinando integridade declarativa forte (35 chaves estrangeiras, 67 *constraints* `CHECK` e 3 índices únicos parciais), **três *ledgers* históricos imutáveis (*append-only*)** protegidos por *triggers* e **uma *view* analítica de posição financeira** com `security_invoker = true`.
 
-- **DDL unificado para ferramentas CASE:** [`docs/mer/ddl_visualizacao_mer.sql`](./mer/ddl_visualizacao_mer.sql)
-- **Diagrama MER vetorial exportado:** [`docs/mer/mer_16_tabelas.svg`](./mer/mer_16_tabelas.svg)
+- **DDL unificado para ferramentas CASE:** [`docs/mer/ddl_visualizacao_mer.sql`](https://github.com/Vitorass0/despachante-ERP/blob/main/docs/mer/ddl_visualizacao_mer.sql)
+- **Diagrama MER vetorial exportado:** [`docs/mer/mer_16_tabelas.svg`](https://github.com/Vitorass0/despachante-ERP/blob/main/docs/mer/mer_16_tabelas.svg)
 
-![Modelo Entidade-Relacionamento — 16 Tabelas e 1 View](./mer/mer_16_tabelas.svg)
+![Modelo Entidade-Relacionamento — 16 Tabelas e 1 View](https://raw.githubusercontent.com/Vitorass0/despachante-ERP/main/docs/mer/mer_16_tabelas.svg)
 
 ### 3.1. Diagrama Entidade-Relacionamento Estrutural (Mermaid)
 
@@ -262,6 +273,8 @@ erDiagram
     }
 ```
 
+> **Nota sobre referências polimórficas:** `titulos_financeiros` e `movimentacoes_estoque` vinculam-se às suas entidades geradoras (`compras`, `vendas_contratos` e `ordens_servico`) por meio do par `(origem_tipo, origem_id)` validado por *constraints* `CHECK` (`chk_titulo_origem` e `chk_mov_tipo_origem`) e controlado na camada de serviços, evitando múltiplas chaves estrangeiras nulas na mesma tabela.
+
 ### 3.2. Síntese das 16 Tabelas e da View Analítica
 
 | # | Subdomínio | Objeto | Natureza | Papel e Chaves de Integridade Relevantes |
@@ -293,7 +306,7 @@ Embora o modelo preserve a 3ª Forma Normal (3FN) e mantenha os três *ledgers* 
    - *Justificativa e garantia:* permite *lock* pessimista direto na linha do insumo (`SELECT ... FROM insumos WHERE id = %s FOR UPDATE`), aplicação imediata da *constraint* `CHECK (saldo_atual >= 0)` no SGBD e leitura `O(1)` dos alertas de estoque crítico. É atualizado atomicamente pela função `registrar_movimentacao_travada` na mesma transação que grava `saldo_anterior` e `saldo_posterior` no *ledger*.
 2. **`insumos.custo_medio_atual` (`NUMERIC(14,4)`):**
    - *Alternativa normalizada:* recomputar recursivamente o custo médio ponderado móvel desde a primeira compra histórica a cada saída operacional.
-   - *Justificativa e garantia:* o custo médio ponderado móvel depende da sequência histórica intercalada de entradas e saídas (não sendo redutível a uma simples média global de compras). Mantê-lo em 4 casas decimais em `insumos` permite estampar instantaneamente `custo_unitario_momento` em cada saída de kit de OS ou consumo interno, preservando a precisão contábil de itens de baixo valor unitário (como folhas de papel A4 a `` `R$ 0,0520` ``).
+   - *Justificativa e garantia:* o custo médio ponderado móvel depende da sequência histórica intercalada de entradas e saídas (não sendo redutível a uma simples média global de compras). Mantê-lo em 4 casas decimais em `insumos` permite estampar instantaneamente `custo_unitario_momento` em cada saída de kit de OS ou consumo interno, preservando a precisão contábil de itens de baixo valor unitário (como folhas de papel A4 a `R$ 0,0520`).
 3. **`agenda_vagas.vagas_ocupadas` (`INT`):**
    - *Alternativa normalizada:* executar `COUNT(*)` em `vendas_contratos WHERE status_venda = 'CONTRATADO'` a cada tentativa de agendamento.
    - *Justificativa e garantia:* `COUNT(*)` sob nível de isolamento padrão `READ COMMITTED` não impede que duas sessões concorrentes aprovem a última vaga simultaneamente (*write skew* / *overbooking*). Com o contador materializado na linha de `agenda_vagas`, `contratar_venda` adquire `FOR UPDATE` sobre a vaga e o próprio PostgreSQL impõe `chk_vagas_capacidade` (`vagas_ocupadas <= capacidade_maxima`).
@@ -376,7 +389,9 @@ sequenceDiagram
     VS->>DB: INSERT ordens_servico (AGUARDANDO_DOCUMENTOS, data_prazo_sla)
     VS->>DB: INSERT historico_status_os (seq 1: NULL -> AGUARDANDO_DOCUMENTOS)
     VS->>FS: criar_titulo(RECEITA, HONORARIO_SERVICO, honorarios - desconto)
-    VS->>FS: criar_titulo(RECEITA, REPASSE_DUA_ENTRADA, valor_taxas_detran)
+    opt valor_taxas_detran > 0
+        VS->>FS: criar_titulo(RECEITA, REPASSE_DUA_ENTRADA, valor_taxas_detran)
+    end
     VS->>DB: COMMIT
 
     Ator->>UI: Avança OS de AGUARDANDO_DOCUMENTOS para AGUARDANDO_DUA
@@ -391,7 +406,7 @@ sequenceDiagram
     OS->>DB: INSERT historico_status_os
     OS->>DB: COMMIT
 
-    Ator->>UI: Registra pagamento da guia DUA ao Detran-PE
+    Ator->>UI: Registra pagamento da guia DUA ao Detran-PE (quando taxa > 0)
     UI->>OS: registrar_repasse_dua(os_id, valor_dua_real, forma_pagamento)
     OS->>DB: BEGIN (locks: vendas_contratos -> ordens_servico -> titulos)
     OS->>DB: UPDATE ordens_servico (valor_dua_real, dua_repassada=TRUE)
@@ -400,8 +415,13 @@ sequenceDiagram
 
     Ator->>UI: Conduz Vistoria (se exigida) -> Protocolo -> Conclusão
     UI->>OS: avancar_status_os(os_id, PROTOCOLADO_DETRAN / CONCLUIDO)
-    OS->>DB: Exige dua_repassada, vistoria prévia e numero_protocolo_detran; grava data_conclusao
+    OS->>DB: Exige dua_repassada (se taxa > 0), vistoria válida e numero_protocolo_detran; grava data_conclusao
 ```
+
+### 4.3. Fluxos Integrados de Cancelamento
+
+- **Cancelamento de Compra Confirmada (`compras_service.cancelar_compra`):** restrito a `ADMIN` e a compras a prazo sem nenhuma baixa financeira; executa na mesma transação o lançamento compensatório `ESTORNO_COMPRA` no estoque (verificando saldo suficiente) e o cancelamento do título `COMPRA_INSUMO`.
+- **Cancelamento de Venda/OS (`vendas_service.cancelar_venda_ou_os`):** bloqueado se a OS estiver `CONCLUIDO` ou se qualquer título vinculado possuir baixa; cancela atomicamente a venda, a OS (gravando o evento no `historico_status_os`), os títulos em aberto e libera a vaga futura na `agenda_vagas` sem estornar materiais físicos já consumidos.
 
 ---
 
@@ -425,7 +445,7 @@ A tabela a seguir consolida as **20 regras de negócio** estruturais do sistema,
 | **RN-12** | **Controle atômico de capacidade da Agenda por data e turno:** orçamentos não reservam vaga; a ocupação ocorre na contratação, exigindo `data_atendimento >= data_contratacao` e `vagas_ocupadas < capacidade_maxima`. | Evita bloqueio prematuro da agenda por orçamentos não fechados e elimina *overbooking* de atendimento nos turnos `MANHA` e `TARDE`. | **`CHECK`** (`chk_vagas_capacidade`, `agenda_vagas_turno_check`) + **`UNIQUE`** (`data_atendimento, turno`) + **`service`** (`vendas_service.contratar_venda`). |
 | **RN-13** | **Desconto limitado aos honorários e *split* financeiro automático na contratação:** `0 <= valor_desconto <= valor_honorarios`; ao contratar, o sistema gera títulos separados para `HONORARIO_SERVICO` (honorários líquidos) e `REPASSE_DUA_ENTRADA` (taxas Detran, gerado somente quando `valor_taxas_detran > 0`; serviços com taxa R$ 0,00, como o 1º Emplacamento, não geram título de repasse nem exigem guia DUA). | Separa desde a origem a receita própria tributável do escritório dos valores transitórios de taxas estaduais do Detran-PE. | **`CHECK`** (`chk_venda_desconto`, `chk_tipo_natureza`) + **`service`** (`vendas_service.criar_orcamento`, `vendas_service.contratar_venda`). |
 | **RN-14** | **Baixa automática e idempotente do kit de materiais da OS:** ao sair pela primeira vez de `AGUARDANDO_DOCUMENTOS` rumo a uma etapa operacional ativa, o sistema baixa automaticamente `materiais_do_servico` e marca `insumos_baixados = TRUE`. | Elimina esquecimento de apontamento manual de papelaria pela equipe e garante que idas e vindas por pendência jamais baixem o kit em duplicidade. | **`CHECK`** (`chk_mov_tipo_origem`) + **`service`** (`operacional_service.avancar_status_os` -> `_baixar_kit_materiais_os`). |
-| **RN-15** | **Máquina de estados regulatória e vistoria condicional:** transições de OS obedecem estritamente ao grafo do Detran-PE; `EM_VISTORIA` é proibida quando `exige_vistoria = FALSE` e obrigatória antes de `PROTOCOLADO_DETRAN` quando `exige_vistoria = TRUE`; uma reprovação (`PENDENCIA_DETRAN` com `motivo_pendencia = 'REPROVACAO_VISTORIA'`) invalida a vistoria anterior até nova passagem por `EM_VISTORIA`. | Reflete fielmente o rito processual do Detran-PE, impedindo protocolo de transferência sem laudo de vistoria ou cobrança operacional indevida em serviços simples. | **`service`** (`state_machine.validar_transicao` + verificação em `historico_status_os` por `operacional_service.avancar_status_os`). |
+| **RN-15** | **Máquina de estados regulatória e vistoria condicional:** transições de OS obedecem estritamente ao grafo do Detran-PE; `EM_VISTORIA` é proibida quando `exige_vistoria = FALSE` e obrigatória antes de `PROTOCOLADO_DETRAN` quando `exige_vistoria = TRUE`; uma reprovação (`PENDENCIA_DETRAN` com `motivo_pendencia = 'REPROVACAO_VISTORIA'`) invalida a vistoria anterior até nova passagem por `EM_VISTORIA`. | Reflete fielmente o rito processual do Detran-PE, impedindo protocolo de transferência sem laudo de vistoria válido ou cobrança operacional indevida em serviços simples. | **`service`** (`state_machine.validar_transicao` + verificação em `historico_status_os` por `operacional_service.avancar_status_os`). |
 | **RN-16** | **Pré-requisitos de Protocolo Detran-PE (Guia DUA quitada e nº de protocolo):** avançar para `PROTOCOLADO_DETRAN` exige `numero_protocolo_detran` preenchido e, quando `valor_taxas_detran > 0`, exige `dua_repassada = TRUE` com timestamp não posterior ao protocolo. | No Detran-PE, nenhum processo com taxa associada é efetivamente protocolado/concluído sem o recolhimento prévio da guia DUA e geração de número de protocolo. | **`CHECK`** (`chk_os_protocolo`, `chk_os_dua`) + **`service`** (`operacional_service.registrar_repasse_dua`, `operacional_service.avancar_status_os`). |
 | **RN-17** | **Tipificação obrigatória de pendências e marco de conclusão:** entrar em `PENDENCIA_DETRAN` exige `motivo_pendencia` categórico (limpo ao sair da pendência); entrar em `CONCLUIDO` preenche obrigatoriamente `data_conclusao`. | Viabiliza o diagnóstico estatístico dos motivos reais de retrabalho junto ao Detran-PE e o cálculo exato de *lead time* e cumprimento de SLA. | **`CHECK`** (`chk_os_pendencia_motivo`, `chk_hist_os_pendencia`, `chk_os_conclusao_data`) + **`service`** (`operacional_service.avancar_status_os`). |
 | **RN-18** | **Cancelamento integrado de Venda/OS bloqueado após movimentação financeira:** vendas contratadas só podem ser canceladas se a OS não estiver concluída e nenhum título vinculado (receitas da venda ou saída DUA da OS) possuir baixa registrada. | Evita inconsistência contábil de cancelar obrigações com dinheiro já transitado em caixa; libera a vaga futura na agenda sem estornar insumos físicos já gastos. | **`service`** (`vendas_service.cancelar_venda_ou_os` + `financeiro_service.cancelar_titulos_por_origens_sem_baixa`) + **`CHECK`** (`chk_venda_ciclo_vida`). |
@@ -463,7 +483,7 @@ flowchart TB
 
     subgraph DataLayer["Camada de Acesso a Dados e Persistência"]
         REPOS["src/db/*_db.py (Consultas SQL Parametrizadas psycopg 3)"]
-        PG[("PostgreSQL 15 (Supabase Session Pooler :5432 / Docker Local :5433)\n16 Tabelas | 1 View Security Invoker | 67 CHECKs | 8 Triggers | RLS Deny-All")]
+        PG[("PostgreSQL 15 (Supabase Session Pooler :5432 / Docker Local :5433)<br/>16 Tabelas | 1 View Security Invoker | 67 CHECKs | 8 Triggers | RLS Deny-All")]
     end
 
     APP --> AUTH
@@ -522,8 +542,10 @@ flowchart TB
   - *Adquirir locks conforme a ordem acidental de chamadas de cada função ou usar `SERIALIZABLE` global sem ordenação:* descartada porque travar `ordens_servico` antes de `vendas_contratos` em uma rota e o inverso em outra (ou travar insumos de um kit fora da ordem lexicográfica `id ASC`) provoca *deadlocks* clássicos sob concorrência.
   - *Limpar banco de testes com `DELETE` ou `TRUNCATE` ao fim de cada teste:* descartada porque os próprios *triggers* `trg_imutavel_*` e `trg_truncate_*` proíbem apagar registros dos *ledgers*. O isolamento por transação externa com `force_rollback=True` e *savepoints* internos permite testar tanto caminhos felizes quanto exceções de *constraints*/*triggers* contra uma instância real do PostgreSQL 15 sem deixar nenhum resíduo entre testes.
 
-### 6.3. LGPD e Backup
+### 6.3. LGPD, Backup, Disponibilidade em Nuvem e Prontidão para a 2ª VA (BI)
 
 - **Dados da carga histórica:** toda a carga produzida por `scripts/seed_historico.py` é 100% fictícia (CPF/CNPJ gerados pelo algoritmo Módulo 11, placas, chassis e Renavam sintéticos), sem nenhum dado pessoal real de clientes.
 - **Proteção de dados pessoais (CPF, CNH e demais cadastros):** o acesso é restrito em camadas — autenticação via Google OIDC (`st.login`), *allowlist* de usuários ativos em `usuarios` com revalidação transacional de perfil e RLS *deny-all* nas 16 tabelas do schema `public` (sem políticas permissivas e com `REVOKE ALL` para `anon` e `authenticated`), o que impede a leitura pela Data API do Supabase.
 - **Backup:** os backups automáticos são gerenciados pelo Supabase; a cobertura e a retenção dependem do plano contratado do projeto. Em produção com dados reais, convém confirmar o plano e a política de retenção vigentes.
+- **Disponibilidade em nuvem (Keep-Alive automatizado):** para evitar a pausa por inatividade do plano gratuito do Supabase, o repositório executa diariamente o workflow `.github/workflows/supabase-keepalive.yml` rodando `scripts/healthcheck_supabase.py` em sessão estritamente somente leitura (`conn.read_only = True`) via Supavisor Session Pooler (`:5432`), validando conectividade em `America/Recife`, as 16 tabelas com RLS ativo e a *view* `vw_titulos_status` sem gravar dados artificiais.
+- **Prontidão analítica para a 2ª VA (BI):** os três *ledgers* imutáveis (`movimentacoes_estoque`, `historico_status_os` e `baixas_financeiras`), a bitemporalidade (`ocorrido_em` vs. `registrado_em`) e a *view* `vw_titulos_status` sustentam uma base histórica cronológica de 75 dias gerada integralmente pelos `services/` do ERP e validada pelas 10 consultas de sanidade em `tests/sql/sanity_kpis_2va.sql`, garantindo aderência direta à camada gerencial da 2ª VA.
